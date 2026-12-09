@@ -54,6 +54,9 @@ jobs:
     # *-tests modules, which Maven orders after the modules they test.
     # The SBOM is generated only by the deploy step (which packages again),
     # and coverage only where it is published (25, push).
+    # The longer resolver lock timeout (default 30s) is for parallel module
+    # threads waiting on one that holds the lock while fetching snapshot
+    # metadata: when central-snapshots is slow, each request can take 30s.
     - name: Build
       run: |
         BUILD_ARGS="-Dcyclonedx.skip=true"
@@ -67,7 +70,7 @@ jobs:
         if [ -z "${{ matrix.release_build }}" ] || [ "${{ github.event_name }}" = "pull_request" ]; then
           BUILD_ARGS="${BUILD_ARGS} -Djacoco.skip=true"
         fi
-        ./mvnw -B -ff -ntp -U -T 1C clean verify ${BUILD_ARGS}
+        ./mvnw -B -ff -ntp -U -T 1C -Daether.syncContext.named.time=600 clean verify ${BUILD_ARGS}
     - name: Extract project Maven version
       if: ${{ matrix.release_build && github.event_name != 'pull_request' }}
       id: projectVersion
