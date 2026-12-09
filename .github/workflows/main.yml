@@ -50,18 +50,29 @@ jobs:
         # See https://github.com/actions/setup-java/blob/v2/docs/advanced-usage.md#Publishing-using-Apache-Maven
         # gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }} # Value of the GPG private key to import
         # gpg-passphrase: MAVEN_GPG_PASSPHRASE # env variable for GPG private key passphrase
+    # Modules build in parallel (-T 1C): they are independent apart from the
+    # *-tests modules, which Maven orders after the modules they test.
+    # The SBOM is generated only by the deploy step (which packages again),
+    # and coverage only where it is published (25, push).
+    # The longer resolver lock timeout (default 30s) is for parallel module
+    # threads waiting on one that holds the lock while fetching snapshot
+    # metadata: when central-snapshots is slow, each request can take 30s.
     - name: Build
       run: |
-        OLD_JDKS=""
+        BUILD_ARGS="-Dcyclonedx.skip=true"
         if [ "${{ matrix.java_version }}" = "25" ]; then
           if [ -z "${JAVA_HOME_17_X64:-}" ] || [ -z "${JAVA_HOME_21_X64:-}" ]; then
             echo "::error::JDK 17/21 homes not found; Blackbird old-JDK tests would be skipped"
             exit 1
           fi
-          OLD_JDKS="-Dblackbird.test.oldJdks=${JAVA_HOME_17_X64},${JAVA_HOME_21_X64}"
+          BUILD_ARGS="${BUILD_ARGS} -Dblackbird.test.oldJdks=${JAVA_HOME_17_X64},${JAVA_HOME_21_X64}"
         fi
-        ./mvnw -B -ff -ntp -U clean verify ${OLD_JDKS}
+        if [ -z "${{ matrix.release_build }}" ] || [ "${{ github.event_name }}" = "pull_request" ]; then
+          BUILD_ARGS="${BUILD_ARGS} -Djacoco.skip=true"
+        fi
+        ./mvnw -B -ff -ntp -U -T 1C -Daether.syncContext.named.time=600 clean verify ${BUILD_ARGS}
     - name: Extract project Maven version
+      if: ${{ matrix.release_build && github.event_name != 'pull_request' }}
       id: projectVersion
       run: echo "version=$(./mvnw org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -DforceStdout -Dexpression=project.version -q)" >> $GITHUB_OUTPUT
     - name: Deploy snapshot
@@ -71,12 +82,8 @@ jobs:
         CI_DEPLOY_PASSWORD: ${{ secrets.CENTRAL_DEPLOY_PASSWORD }}
         # MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
       run: ./mvnw -B -q -ff -DskipTests -ntp source:jar deploy
-    - name: Generate code coverage
-      if: ${{ matrix.release_build && github.event_name != 'pull_request' }}
-      # Exclude the `*-tests` integration modules: they have no main sources,
-      # so they contribute zero to jacoco coverage, but their test suites
-      # (Afterburner/Blackbird classpath-mode integration tests) are slow.
-      run: ./mvnw -B -q -ff -ntp -pl '!afterburner-tests,!blackbird-tests' test
+    # The jacoco reports come from the Build step: jacoco's `report` goal is
+    # bound to `verify` in every module (the `*-tests` modules unbind it).
     - name: Publish code coverage
       if: ${{ matrix.release_build && github.event_name != 'pull_request' }}
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1

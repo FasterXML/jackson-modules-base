@@ -41,9 +41,12 @@ jobs:
         distribution: 'temurin'
         java-version: ${{ matrix.java_version }}
         cache: 'maven'
+    # Parallel module build; no SBOM or coverage, as nothing here publishes
+    # them. Longer resolver lock timeout for parallel module threads that
+    # wait on a slow snapshot-metadata fetch. Keep in sync with main.yml.
     - name: Build and test
       run: |
-        BUILD_ARGS=""
+        BUILD_ARGS="-Dcyclonedx.skip=true -Djacoco.skip=true"
         if [ "${{ matrix.java_version }}" = "25" ]; then
           if [ -z "${JAVA_HOME_17_X64:-}" ] || [ -z "${JAVA_HOME_21_X64:-}" ]; then
             echo "::error::JDK 17/21 homes not found; Blackbird old-JDK tests would be skipped"
@@ -52,6 +55,6 @@ jobs:
           BUILD_ARGS="-pl blackbird,blackbird-tests,blackbird-jpms-tests -am"
           BUILD_ARGS="${BUILD_ARGS} -Dblackbird.test.oldJdks=${JAVA_HOME_17_X64},${JAVA_HOME_21_X64}"
         fi
-        ./mvnw -B -ff -ntp -U clean verify ${BUILD_ARGS}
+        ./mvnw -B -ff -ntp -U -T 1C -Daether.syncContext.named.time=600 clean verify ${BUILD_ARGS}
 
 # No recursive rebuild (yet?)
