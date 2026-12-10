@@ -75,13 +75,14 @@ jobs:
       if: ${{ matrix.release_build && github.event_name != 'pull_request' }}
       id: projectVersion
       run: echo "version=$(./mvnw org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -DforceStdout -Dexpression=project.version -q)" >> $GITHUB_OUTPUT
+    # Parallel too: deploying the 15 modules one by one took about 160 s.
     - name: Deploy snapshot
       if: ${{ matrix.release_build && github.event_name != 'pull_request' && endsWith(steps.projectVersion.outputs.version, '-SNAPSHOT') }}
       env:
         CI_DEPLOY_USERNAME: ${{ secrets.CENTRAL_DEPLOY_USERNAME }}
         CI_DEPLOY_PASSWORD: ${{ secrets.CENTRAL_DEPLOY_PASSWORD }}
         # MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
-      run: ./mvnw -B -q -ff -DskipTests -ntp source:jar deploy
+      run: ./mvnw -B -q -ff -DskipTests -ntp -T 1C -Daether.syncContext.named.time=600 source:jar deploy
     # The jacoco reports come from the Build step: jacoco's `report` goal is
     # bound to `verify` in every module (the `*-tests` modules unbind it).
     - name: Publish code coverage
