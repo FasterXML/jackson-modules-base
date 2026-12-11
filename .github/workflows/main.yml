@@ -81,8 +81,8 @@ jobs:
       run: find ~/.m2/repository/tools/jackson ~/.m2/repository/com/fasterxml/jackson -type d -name '*-SNAPSHOT' -prune -exec rm -rf {} + 2>/dev/null || true
     # Modules build in parallel (-T 1C): they are independent apart from the
     # *-tests modules, which Maven orders after the modules they test.
-    # The SBOM is generated only by the deploy step (which packages again),
-    # and coverage only where it is published (25, push).
+    # No SBOM here (nor in the snapshot deploy below), and coverage only
+    # where it is published (25, push).
     # The longer resolver lock timeout (default 30s) is for parallel module
     # threads waiting on one that holds the lock while fetching snapshot
     # metadata: when central-snapshots is slow, each request can take 30s.
@@ -104,15 +104,16 @@ jobs:
       if: ${{ matrix.release_build && github.event_name != 'pull_request' }}
       id: projectVersion
       run: echo "version=$(./mvnw org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -DforceStdout -Dexpression=project.version -q)" >> $GITHUB_OUTPUT
-    # Not quiet (temporarily): the per-module times in the reactor summary show
-    # whether repackaging or the upload at the end takes the ~160 s.
+    # Snapshots go without SBOMs: nearly all of this step is the upload of
+    # every module's files at the end (169 of 189 s), and the SBOMs are
+    # 2 of the 6 files per module.
     - name: Deploy snapshot
       if: ${{ matrix.release_build && github.event_name != 'pull_request' && endsWith(steps.projectVersion.outputs.version, '-SNAPSHOT') }}
       env:
         CI_DEPLOY_USERNAME: ${{ secrets.CENTRAL_DEPLOY_USERNAME }}
         CI_DEPLOY_PASSWORD: ${{ secrets.CENTRAL_DEPLOY_PASSWORD }}
         # MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
-      run: ./mvnw -B -ff -DskipTests -ntp source:jar deploy
+      run: ./mvnw -B -q -ff -DskipTests -ntp -Dcyclonedx.skip=true source:jar deploy
     # The jacoco reports come from the Build step: jacoco's `report` goal is
     # bound to `verify` in every module (the `*-tests` modules unbind it).
     - name: Publish code coverage
