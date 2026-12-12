@@ -11,7 +11,6 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 import tools.jackson.core.sym.PropertyNameMatcher;
 import tools.jackson.core.util.Named;
@@ -59,12 +58,14 @@ import tools.jackson.module.blackbird.internal.IndexMasks;
  */
 final class BBReaderFactory
 {
-    // Exact classes: a subclass may read differently
-    private static final Set<Class<?>> STOCK_SCALAR_DESERS = Set.of(
-            StringDeserializer.class,
-            NumberDeserializers.IntegerDeserializer.class,
-            NumberDeserializers.LongDeserializer.class,
-            NumberDeserializers.BooleanDeserializer.class);
+    // Exact classes, per kind: a subclass may read differently, and the
+    // deserializer of another kind (registered for the type, say) reads the
+    // value its own way, or fails, and its value may not fit the property.
+    private static final Map<Kind, Class<?>> STOCK_SCALAR_DESERS = Map.of(
+            Kind.STRING, StringDeserializer.class,
+            Kind.INT, NumberDeserializers.IntegerDeserializer.class,
+            Kind.LONG, NumberDeserializers.LongDeserializer.class,
+            Kind.BOOLEAN, NumberDeserializers.BooleanDeserializer.class);
 
     private BBReaderFactory() {}
 
@@ -393,7 +394,7 @@ final class BBReaderFactory
                 // through the String arm into the component's erased local.
                 kind = scalarKind(prop.getType().getRawClass());
                 if (kind == null || valueDeser == null
-                        || !STOCK_SCALAR_DESERS.contains(valueDeser.getClass())) {
+                        || valueDeser.getClass() != STOCK_SCALAR_DESERS.get(kind)) {
                     kind = Kind.STOCK;
                 }
             }
@@ -501,7 +502,7 @@ final class BBReaderFactory
         }
         Kind kind = scalarKind(raw);
         if (kind == null || valueDeser == null
-                || !STOCK_SCALAR_DESERS.contains(valueDeser.getClass())) {
+                || valueDeser.getClass() != STOCK_SCALAR_DESERS.get(kind)) {
             return stock(prop);
         }
         return new GenProp(prop.getName(), kind, prop, raw, null, handle);
