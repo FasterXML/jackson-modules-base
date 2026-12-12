@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ValueSerializer;
@@ -44,12 +44,14 @@ import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
  */
 final class BBWriterFactory
 {
-    // Exact classes: a subclass may write differently
-    private static final Set<Class<?>> STOCK_SCALAR_SERS = Set.of(
-            StringSerializer.class,
-            NumberSerializers.IntegerSerializer.class,
-            NumberSerializers.LongSerializer.class,
-            BooleanSerializer.class);
+    // Exact classes, per kind: a subclass may write differently, and the
+    // serializer of another kind (registered for the type, say) writes the
+    // value its own way, or fails.
+    private static final Map<WKind, Class<?>> STOCK_SCALAR_SERS = Map.of(
+            WKind.STRING, StringSerializer.class,
+            WKind.INT, NumberSerializers.IntegerSerializer.class,
+            WKind.LONG, NumberSerializers.LongSerializer.class,
+            WKind.BOOLEAN, BooleanSerializer.class);
 
     private BBWriterFactory() {}
 
@@ -255,7 +257,7 @@ final class BBWriterFactory
         }
         WKind kind = scalarKind(raw);
         if (kind == null || valueSer == null
-                || !STOCK_SCALAR_SERS.contains(valueSer.getClass())) {
+                || valueSer.getClass() != STOCK_SCALAR_SERS.get(kind)) {
             return stock(writer);
         }
         return new GenWProp(kind, writer, bpw.getSerializedName(), null, handle);

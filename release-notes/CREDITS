@@ -26,6 +26,11 @@ Tiemen Schut (@tschut)
 * Requested #323: (reverts #283) Restore SPI metadata for non-module apps
  (3.0.3)
 
+@bxvs888
+* Reported #314: (afterburner) ObjectMapper with "jackson-module-afterburner":
+  `java.lang.IllegalStateException`: Multiple definitions of method getBody found
+ (3.2.0)
+
 Pavel Ptashyts (@pavel-ptashyts)
 * Reported #355: Blackbird silently reverts Optional<T> (reference-type) properties to reflection
   MethodProperty: Jdk8OptionalDeserializer fails isDefaultDeserializer check
@@ -35,6 +40,11 @@ Lee Jiwon (@dlwldnjs1009)
 * Contributed fix for #355: Blackbird silently reverts Optional<T> (reference-type) properties to reflection
   MethodProperty: Jdk8OptionalDeserializer fails isDefaultDeserializer check
  (3.1.6)
+
+Joris Kuipers (@jkuipers)
+* Reported #363: Blackbird: `@JsonSetter(nulls = Nulls.SKIP)` ignored
+  for properties of beans with a properties-based creator
+ (3.1.9)
 
 Parker Winchester (@parker89)
 * Contributed fix for #363: Blackbird: `@JsonSetter(nulls = Nulls.SKIP)` ignored
@@ -55,4 +65,9 @@ Viktor Szathmáry (@phraktle)
  (3.3.1)
 * Contributed fix for #380: (blackbird) Record codegen falls back to stock creator
   when a component is absent
+ (3.3.1)
+
+Francesco Nigro (@franz1981)
+* Contributed fix for #390: (blackbird) Property inlined as scalar when its serializer
+  or deserializer is the stock one of a different scalar type
  (3.3.1)
