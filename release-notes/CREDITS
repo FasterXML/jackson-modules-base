@@ -56,3 +56,8 @@ Viktor Szathmáry (@phraktle)
 * Contributed fix for #380: (blackbird) Record codegen falls back to stock creator
   when a component is absent
  (3.3.1)
+
+Francesco Nigro (@franz1981)
+* Contributed fix for #390: (blackbird) Property inlined as scalar when its serializer
+  or deserializer is the stock one of a different scalar type
+ (3.3.1)
