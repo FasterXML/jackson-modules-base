@@ -90,7 +90,8 @@ public class JaxbAnnotationModule
     {
         JaxbAnnotationIntrospector intr = _introspector;
         if (intr == null) {
-            intr = new JaxbAnnotationIntrospector();
+            intr = new JaxbAnnotationIntrospector(
+                    JaxbAnnotationIntrospector.DEFAULT_IGNORE_XMLIDREF, "XML".equals(context.getFormatName()));
             if (_nonNillableInclusion != null) {
                 intr.setNonNillableInclusion(_nonNillableInclusion);
             }

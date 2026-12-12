@@ -71,3 +71,8 @@ Francesco Nigro (@franz1981)
 * Contributed fix for #390: (blackbird) Property inlined as scalar when its serializer
   or deserializer is the stock one of a different scalar type
  (3.3.1)
+
+Dmytro Shubchynskyi (@Shubchynskyi)
+* Contributed fix for dataformat-xml#934: Keep separately wrapped JAXB lists
+  distinct when their items share a name
+ (3.4.0)
