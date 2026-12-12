@@ -2,8 +2,13 @@ package tools.jackson.module.afterburner.inject;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonApplyView;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.fasterxml.jackson.annotation.JsonView;
+
 import org.junit.jupiter.api.Test;
 
+import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.ser.BeanPropertyWriter;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,6 +32,41 @@ public class SerializerInjectionTest extends AfterburnerInjectionTestBase
         public SerPojo(int i, long l, boolean b, String s) {
             intField = i; longField = l; boolField = b; stringField = s;
         }
+    }
+
+    @JsonPropertyOrder({ "number", "count" })
+    public static class Part {
+        @JsonView(String.class)
+        public int number = 3;
+
+        @JsonView(Integer.class)
+        public int count = 4;
+    }
+
+    @JsonPropertyOrder({ "field", "fromGetter", "ordinary" })
+    public static class Parts {
+        @JsonApplyView(String.class)
+        public Part field = new Part();
+
+        @JsonApplyView(Integer.class)
+        public Part getFromGetter() { return field; }
+
+        public Part ordinary = field;
+    }
+
+    @Test
+    public void appliesNestedViewsAndKeepsOrdinaryWriterOptimized() {
+        Harness h = newHarness();
+        Parts parts = new Parts();
+        String json = h.mapper.writeValueAsString(parts);
+        List<BeanPropertyWriter> writers = writersOf(h.serFor(Parts.class));
+        String stock = new JsonMapper().writeValueAsString(parts);
+        assertEquals("{\"field\":{\"number\":3},\"fromGetter\":{\"count\":4},\"ordinary\":{\"number\":3,\"count\":4}}", stock);
+        assertEquals(stock, json);
+        assertEquals(3, writers.size());
+        assertFalse(isOptimizedWriter(writers.get(0)));
+        assertFalse(isOptimizedWriter(writers.get(1)));
+        assertTrue(isOptimizedWriter(writers.get(2)));
     }
 
     @Test
