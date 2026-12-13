@@ -111,7 +111,7 @@ public class ABSerializerModifier extends ValueSerializerModifier
             // Only Databind switches the active view while serializing the value.
             // Check the writer's own view: it need not come from an accessor annotation
             // (another modifier or a custom PropertyBuilder may set it).
-            if (ViewProbe.appliedViewOf(bpw) != null) {
+            if (bpw.getApplyView() != null) {
                 continue;
             }
 
@@ -159,21 +159,5 @@ public class ABSerializerModifier extends ValueSerializerModifier
             }
         }
         return collector;
-    }
-
-    /**
-     * Reads a writer's applied view, which {@link BeanPropertyWriter} keeps in a
-     * protected field without a getter: the copy constructor copies it.
-     */
-    @SuppressWarnings("serial")
-    private static final class ViewProbe extends BeanPropertyWriter
-    {
-        private ViewProbe(BeanPropertyWriter base) {
-            super(base);
-        }
-
-        static Class<?> appliedViewOf(BeanPropertyWriter writer) {
-            return new ViewProbe(writer)._applyView;
-        }
     }
 }
