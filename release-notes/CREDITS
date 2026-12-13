@@ -71,3 +71,5 @@ Francesco Nigro (@franz1981)
 * Contributed fix for #390: (blackbird) Property inlined as scalar when its serializer
   or deserializer is the stock one of a different scalar type
  (3.3.1)
+* Contributed fix for #406: (afterburner) `@JsonApplyView` ignored on fields and getters
+ (3.3.1)
