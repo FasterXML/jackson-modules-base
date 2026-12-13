@@ -108,6 +108,13 @@ public class ABSerializerModifier extends ValueSerializerModifier
                 continue;
             }
 
+            // Only Databind switches the active view while serializing the value.
+            // Check the writer's own view: it need not come from an accessor annotation
+            // (another modifier or a custom PropertyBuilder may set it).
+            if (bpw.getApplyView() != null) {
+                continue;
+            }
+
             // 11-Apr-2016, tatu: Actually we have to consider actual physical type
             //   of accessor, not just logical type, see [afterburner#4]; generic
             //   types

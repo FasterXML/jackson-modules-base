@@ -221,9 +221,8 @@ final class BBWriterFactory
             return stock(writer);
         }
         BeanPropertyWriter bpw = (BeanPropertyWriter) writer;
-        WriterProbe.State state = WriterProbe.stateOf(bpw);
-        if (bpw.willSuppressNulls() || state.suppressableValue() != null
-                || bpw.getTypeSerializer() != null || state.applyView() != null) {
+        if (bpw.willSuppressNulls() || bpw.getSuppressableValue() != null
+                || bpw.getTypeSerializer() != null || bpw.getApplyView() != null) {
             return stock(writer);
         }
         Class<?> raw;
@@ -247,8 +246,9 @@ final class BBWriterFactory
         } catch (IllegalAccessException | RuntimeException e) {
             return stock(writer);
         }
-        if (!raw.isPrimitive() && (state.nullSerializer() == null
-                || state.nullSerializer().getClass() != NullSerializer.class)) {
+        ValueSerializer<Object> nullSer = bpw.getNullSerializer();
+        if (!raw.isPrimitive() && (nullSer == null
+                || nullSer.getClass() != NullSerializer.class)) {
             return stock(writer);
         }
         ValueSerializer<Object> valueSer = bpw.getSerializer();
@@ -261,23 +261,6 @@ final class BBWriterFactory
             return stock(writer);
         }
         return new GenWProp(kind, writer, bpw.getSerializedName(), null, handle);
-    }
-
-    // BeanPropertyWriter keeps these in protected fields with no accessor;
-    // the copy constructor carries them into this probe, whose own inherited
-    // fields are readable.
-    private static final class WriterProbe extends BeanPropertyWriter {
-        record State(Object suppressableValue, ValueSerializer<Object> nullSerializer,
-                Class<?> applyView) {}
-
-        private WriterProbe(BeanPropertyWriter base) {
-            super(base);
-        }
-
-        static State stateOf(BeanPropertyWriter base) {
-            WriterProbe p = new WriterProbe(base);
-            return new State(p._suppressableValue, p._nullSerializer, p._applyView);
-        }
     }
 
     private static GenWProp stock(PropertyWriter writer) {
