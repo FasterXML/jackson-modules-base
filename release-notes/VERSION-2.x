@@ -23,6 +23,10 @@ Active maintainers:
 === Releases ===
 ------------------------------------------------------------------------
 
+2.23.1 (12-Dec-2026)
+
+No changes since 2.23.0
+
 2.23.0 (07-Nov-2026)
 
 #363: (blackbird) `@JsonSetter(nulls = Nulls.SKIP)` ignored for properties of
