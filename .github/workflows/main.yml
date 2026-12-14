@@ -124,16 +124,17 @@ jobs:
         test -n "$version"
         test "$version" != "null"
         echo "version=$version" >>"$GITHUB_OUTPUT"
-    # Snapshots go without SBOMs: nearly all of this step is the upload of
-    # every module's files at the end (169 of 189 s), and the SBOMs are
-    # 2 of the 6 files per module.
+    # Snapshots go without SBOMs and source jars: nearly all of this step is
+    # the upload of every module's files at the end (169 of 189 s), one file
+    # at a time; SBOMs were 2 of the 6 files per module, source jars 1.
+    # Releases (built with -Prelease) still have both.
     - name: Deploy snapshot
       if: ${{ matrix.release_build && github.event_name != 'pull_request' && endsWith(steps.projectVersion.outputs.version, '-SNAPSHOT') }}
       env:
         CI_DEPLOY_USERNAME: ${{ secrets.CENTRAL_DEPLOY_USERNAME }}
         CI_DEPLOY_PASSWORD: ${{ secrets.CENTRAL_DEPLOY_PASSWORD }}
         # MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
-      run: ./mvnw -B -q -ff -DskipTests -ntp -Dcyclonedx.skip=true source:jar deploy
+      run: ./mvnw -B -q -ff -DskipTests -ntp -Dcyclonedx.skip=true deploy
     # The jacoco reports come from the Build step: jacoco's `report` goal is
     # bound to `verify` in every module (the `*-tests` modules unbind it).
     - name: Publish code coverage
