@@ -74,10 +74,10 @@ jobs:
     - name: Remove cached Jackson snapshots
       shell: bash
       run: find ~/.m2/repository/tools/jackson ~/.m2/repository/com/fasterxml/jackson -type d -name '*-SNAPSHOT' -prune -exec rm -rf {} + 2>/dev/null || true
-    - name: Build
-      run: ./mvnw -B -q -ff -ntp verify
     - name: Extract project Maven version
       id: projectVersion
+      # Needed before the build, to decide whether to deploy; only the release leg deploys
+      if: ${{ matrix.release_build && github.event_name != 'pull_request' }}
       # Read straight from the pom (`yq` is preinstalled on runners): running
       # `maven-help-plugin` meant another Maven start and another plugin to download
       run: |
@@ -86,20 +86,29 @@ jobs:
         test -n "$version"
         test "$version" != "null"
         echo "version=$version" >>"$GITHUB_OUTPUT"
-    - name: Deploy snapshot
+    # Modules build in parallel (-T 1C): they are independent of each other.
+    # The longer resolver lock timeout (default 30s) is for parallel module
+    # threads waiting on one that holds the lock while fetching snapshot
+    # metadata: when central-snapshots is slow, each request can take 30s.
+    # No SBOMs (CycloneDX) here, nor in the snapshot deploy below: releases,
+    # which are not built by this workflow, still include them.
+    - name: Build
+      if: ${{ !(matrix.release_build && github.event_name != 'pull_request' && endsWith(steps.projectVersion.outputs.version, '-SNAPSHOT')) }}
+      run: ./mvnw -B -q -ff -ntp -T 1C -Daether.syncContext.named.time=600 -Dcyclonedx.skip=true verify
+    # Pushes: build, test and deploy the snapshot in one Maven run (a separate
+    # deploy step started Maven again and repackaged every module).
+    # central-publishing-maven-plugin uploads everything at the last module, after
+    # waiting for all modules before it in reactor order, and only if none failed:
+    # as no module here comes after the last published one, a failing test still
+    # means nothing is uploaded.
+    # Nearly all of this step is that upload, one file at a time, so snapshots
+    # also go without source jars (and SBOMs): fewer files to upload.
+    - name: Build and deploy snapshot
       if: ${{ matrix.release_build && github.event_name != 'pull_request' && endsWith(steps.projectVersion.outputs.version, '-SNAPSHOT') }}
       env:
         CI_DEPLOY_USERNAME: ${{ secrets.CENTRAL_DEPLOY_USERNAME }}
         CI_DEPLOY_PASSWORD: ${{ secrets.CENTRAL_DEPLOY_PASSWORD }}
         # MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
-      run: ./mvnw -B -q -ff -DskipTests -ntp source:jar deploy
-    - name: Generate code coverage
-      if: ${{ matrix.release_build && github.event_name != 'pull_request' }}
-      run: ./mvnw -B -q -ff -ntp jacoco:report
-    - name: Publish code coverage
-      if: ${{ matrix.release_build && github.event_name != 'pull_request' }}
-      uses: codecov/codecov-action@5a1091511ad55cbe89839c7260b706298ca349f7 # v5.5.1
-      with:
-        token: ${{ secrets.CODECOV_TOKEN }}
-        files: ./target/site/jacoco/jacoco.xml
-        flags: unittests
+      run: ./mvnw -B -q -ff -ntp -T 1C -Daether.syncContext.named.time=600 -Dcyclonedx.skip=true deploy
+    # (No code coverage steps: no module of the 2.x line configures JaCoCo, so
+    # `jacoco:report` produced nothing, and Codecov uploaded unrelated files.)
