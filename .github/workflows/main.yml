@@ -92,13 +92,15 @@ jobs:
         test -n "$version"
         test "$version" != "null"
         echo "version=$version" >>"$GITHUB_OUTPUT"
+    # Snapshots go without source jars: the upload at the end, one file at a time,
+    # is nearly all of this step, and releases (built with -Prelease) still have them.
     - name: Deploy snapshot
       if: ${{ matrix.release_build && github.event_name != 'pull_request' && endsWith(steps.projectVersion.outputs.version, '-SNAPSHOT') }}
       env:
         CI_DEPLOY_USERNAME: ${{ secrets.CENTRAL_DEPLOY_USERNAME }}
         CI_DEPLOY_PASSWORD: ${{ secrets.CENTRAL_DEPLOY_PASSWORD }}
         # MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
-      run: ./mvnw -B -q -ff -DskipTests -ntp source:jar deploy
+      run: ./mvnw -B -q -ff -DskipTests -ntp deploy
     - name: Generate code coverage
       if: ${{ matrix.release_build && github.event_name != 'pull_request' }}
       run: ./mvnw -B -q -ff -ntp jacoco:report
