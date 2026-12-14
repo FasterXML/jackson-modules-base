@@ -61,7 +61,11 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: ${{ matrix.java_version }}
+    # Modules build in parallel (-T 1C), as in main.yml: they are independent of
+    # each other (locally on JDK 8: 28 s -> 18 s). Longer resolver lock timeout for
+    # parallel module threads that wait on a slow snapshot-metadata fetch.
+    # No SBOM generation: nothing is published from here.
     - name: Build and test
-      run: ./mvnw -B -ff -ntp clean verify
+      run: ./mvnw -B -ff -ntp -T 1C -Daether.syncContext.named.time=600 -Dcyclonedx.skip=true clean verify
 
 # No recursive rebuild (yet?)
