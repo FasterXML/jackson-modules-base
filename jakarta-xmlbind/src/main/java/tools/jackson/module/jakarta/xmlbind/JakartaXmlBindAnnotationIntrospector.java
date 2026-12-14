@@ -85,6 +85,8 @@ public class JakartaXmlBindAnnotationIntrospector
 
     protected final boolean _ignoreXmlIDREF;
 
+    private final boolean _xmlFormat;
+
     /**
      * When using {@link XmlValue} annotation, a placeholder name is assigned
      * to property (unless overridden by explicit name); this configuration
@@ -113,6 +115,12 @@ public class JakartaXmlBindAnnotationIntrospector
      */
     public JakartaXmlBindAnnotationIntrospector(boolean ignoreXmlIDREF)
     {
+        this(ignoreXmlIDREF, false);
+    }
+
+    JakartaXmlBindAnnotationIntrospector(boolean ignoreXmlIDREF, boolean xmlFormat)
+    {
+        _xmlFormat = xmlFormat;
         _ignoreXmlIDREF = ignoreXmlIDREF;
         _jaxbPackageName = XmlElement.class.getPackage().getName();
 
@@ -185,6 +193,19 @@ public class JakartaXmlBindAnnotationIntrospector
     /* Extended API: AnnotationIntrospector.XmlExtensions
     /**********************************************************************
      */
+
+    @Override
+    public PropertyName findXmlPropertyInnerName(MapperConfig<?> config, Annotated ann)
+    {
+        if (!_xmlFormat || !ann.hasAnnotation(XmlElementWrapper.class)) {
+            return null;
+        }
+        XmlElement element = ann.getAnnotation(XmlElement.class);
+        if (element == null || !_hasExplicitName(element)) {
+            return null;
+        }
+        return _combineNames(element.name(), element.namespace(), null);
+    }
 
     @Override // AnnotationIntrospector.XmlExtensions
     public String findNamespace(MapperConfig<?> config, Annotated ann)
@@ -426,6 +447,11 @@ public class JakartaXmlBindAnnotationIntrospector
 
     @Override
     public PropertyName findWrapperName(MapperConfig<?> config, Annotated ann)
+    {
+        return _findWrapperName(ann);
+    }
+
+    private PropertyName _findWrapperName(Annotated ann)
     {
         XmlElementWrapper w = findAnnotation(XmlElementWrapper.class, ann, false, false, false);
         if (w != null) {
@@ -1212,6 +1238,14 @@ public class JakartaXmlBindAnnotationIntrospector
         }
         XmlElement element = ae.getAnnotation(XmlElement.class);
         if (element != null) {
+            // [dataformat-xml#934] Different lists can share an XML item name.
+            // Keep them distinct before databind merges properties by name.
+            if (_xmlFormat && _hasExplicitName(element)) {
+                PropertyName wrapper = _findWrapperName(ae);
+                if (wrapper != null) {
+                    return wrapper;
+                }
+            }
             return _combineNames(element.name(), element.namespace(), defaultName);
         }
         XmlElementRef elementRef = ae.getAnnotation(XmlElementRef.class);
@@ -1243,6 +1277,10 @@ public class JakartaXmlBindAnnotationIntrospector
         }
         // One more thing: 
         return hasAName ? PropertyName.USE_DEFAULT : null;
+    }
+
+    private static boolean _hasExplicitName(XmlElement element) {
+        return !MARKER_FOR_DEFAULT.equals(element.name()) && !element.name().isEmpty();
     }
 
     private static PropertyName _combineNames(String localName, String namespace,

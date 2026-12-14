@@ -22,6 +22,12 @@ Active maintainers:
 === Releases ===
 ------------------------------------------------------------------------
 
+3.4.0 (not yet released)
+
+#dataformat-xml/934: (jaxb, jakarta-xmlbind) Keep separately wrapped XML lists
+  distinct when their items share a name
+ (fix by @Shubchynskyi)
+
 3.3.1 (13-Dec-2026)
 
 #378: (blackbird) Record codegen gated off for generic record components

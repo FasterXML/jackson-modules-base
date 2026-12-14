@@ -73,3 +73,8 @@ Francesco Nigro (@franz1981)
  (3.3.1)
 * Contributed fix for #406: (afterburner) `@JsonApplyView` ignored on fields and getters
  (3.3.1)
+
+Dmytro Shubchynskyi (@Shubchynskyi)
+* Contributed fix for dataformat-xml#934: Keep separately wrapped JAXB lists
+  distinct when their items share a name
+ (3.4.0)

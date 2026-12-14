@@ -7,9 +7,12 @@ import org.junit.jupiter.api.Test;
 import javax.xml.bind.annotation.XmlElement;
 import javax.xml.bind.annotation.XmlElementWrapper;
 
+import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.module.jaxb.BaseJaxbTest;
+import tools.jackson.module.jaxb.JaxbAnnotationModule;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -137,5 +140,31 @@ public class TestElementWrapper extends BaseJaxbTest
 
         // and finally verify roundtrip as well
         assertEquals(JSON, mapper.writeValueAsString(result));
+    }
+
+    // [dataformat-xml#934]
+    static class WrappedNumbers {
+        @XmlElementWrapper(name = "numbers")
+        @XmlElement(name = "number")
+        public List<Integer> values = List.of(1, 2);
+    }
+
+    @Test
+    public void testWrapperIsPropertyNameOnlyForXml() throws Exception
+    {
+        JaxbAnnotationModule module = new JaxbAnnotationModule();
+        ObjectMapper json = JsonMapper.builder().addModule(module).build();
+        // Exercise XML module setup without a dependency on jackson-dataformat-xml.
+        JsonFactory xmlFormat = new JsonFactory() {
+            @Override
+            public String getFormatName() { return "XML"; }
+        };
+        ObjectMapper xmlNames = JsonMapper.builder(xmlFormat).addModule(module).build();
+
+        WrappedNumbers input = new WrappedNumbers();
+        assertEquals("{\"number\":[1,2]}", json.writeValueAsString(input));
+        assertEquals("{\"numbers\":[1,2]}", xmlNames.writeValueAsString(input));
+        assertEquals(List.of(3), xmlNames.readValue("{\"numbers\":[3]}", WrappedNumbers.class).values);
+        assertEquals("{\"values\":[1,2]}", xmlNames.writeValueAsString(new Bean25(1, 2)));
     }
 }
