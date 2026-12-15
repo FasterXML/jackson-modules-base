@@ -131,6 +131,9 @@ public class BBCodecRecordAbsentTest extends BlackbirdTestBase
     // Counts the calls for an absent value, which stock makes once per read.
     public record Counted(@JsonDeserialize(using = CountingAbsent.class) String n, String s) {}
 
+    public record CountedBeforeFailure(@JsonDeserialize(using = CountingAbsent.class) String n,
+            @JsonSetter(nulls = Nulls.FAIL) String fail) {}
+
     static final AtomicInteger ABSENT_CALLS = new AtomicInteger();
 
     static class CountingAbsent extends ValueDeserializer<String> {
@@ -235,6 +238,19 @@ public class BBCodecRecordAbsentTest extends BlackbirdTestBase
                 .enable(DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES).build();
         assertEquals(1, absentCalls(vanilla, "{}"));
         assertEquals(1, absentCalls(nullsFail, "{}"));
+    }
+
+    @Test
+    public void testAbsentValueComputedOnceBeforeLaterFailure() {
+        JsonMapper bb = mapperBuilder().build();
+        assertGeneratedReader(bb, CountedBeforeFailure.class);
+        ABSENT_CALLS.set(0);
+        String expected = read(JsonMapper.builder().build(), CountedBeforeFailure.class, "{}");
+        assertEquals(1, ABSENT_CALLS.get());
+
+        ABSENT_CALLS.set(0);
+        assertEquals(expected, read(bb, CountedBeforeFailure.class, "{}"));
+        assertEquals(1, ABSENT_CALLS.get());
     }
 
     private static int absentCalls(JsonMapper mapper, String doc) {
