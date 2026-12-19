@@ -73,3 +73,11 @@ Francesco Nigro (@franz1981)
  (3.3.1)
 * Contributed fix for #406: (afterburner) `@JsonApplyView` ignored on fields and getters
  (3.3.1)
+* Reported #412: (blackbird) Record read that fails on an absent component asks
+  an earlier absent-value provider twice
+ (3.4.0)
+
+Jake Wang (@jakezwang)
+* Contributed fix for #412: (blackbird) Record read that fails on an absent component
+  asks an earlier absent-value provider twice
+ (3.4.0)
