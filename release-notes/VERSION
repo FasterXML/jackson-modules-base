@@ -24,6 +24,10 @@ Active maintainers:
 
 3.4.0 (not yet released)
 
+#412: (blackbird) Record read that fails on an absent component asks an earlier
+  absent-value provider twice
+ (reported by @franz1981)
+ (fix by @jakezwang)
 #dataformat-xml/934: (jaxb, jakarta-xmlbind) Keep separately wrapped XML lists
   distinct when their items share a name
  (fix by @Shubchynskyi)
