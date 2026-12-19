@@ -83,7 +83,7 @@ Jake Wang (@jakezwang)
  (3.4.0)
 
 Dmytro Shubchynskyi (@Shubchynskyi)
-* Contributed fix for dataformat-xml#934: Keep separately wrapped JAXB lists
+* Contributed fix for #416: Keep separately wrapped JAXB lists
   distinct when their items share a name
  (3.4.0)
 

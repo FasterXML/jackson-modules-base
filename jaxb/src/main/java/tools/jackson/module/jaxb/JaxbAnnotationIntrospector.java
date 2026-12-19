@@ -118,6 +118,13 @@ public class JaxbAnnotationIntrospector
         this(ignoreXmlIDREF, false);
     }
 
+    /**
+     * @param ignoreXmlIDREF Whether to ignore {@link XmlIDREF} annotations
+     * @param xmlFormat Whether to use the wrapper name as the XML property name
+     *   while keeping the item name separate
+     *
+     * @since 3.4
+     */
     JaxbAnnotationIntrospector(boolean ignoreXmlIDREF, boolean xmlFormat)
     {
         _xmlFormat = xmlFormat;

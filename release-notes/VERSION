@@ -28,7 +28,7 @@ Active maintainers:
   absent-value provider twice
  (reported by @franz1981)
  (fix by @jakezwang)
-#dataformat-xml/934: (jaxb, jakarta-xmlbind) Keep separately wrapped XML lists
+#416: (jaxb, jakarta-xmlbind) Keep separately wrapped XML lists
   distinct when their items share a name
  (fix by @Shubchynskyi)
 
