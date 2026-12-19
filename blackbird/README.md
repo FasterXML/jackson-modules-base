@@ -76,6 +76,13 @@ Value val = mapper.readValue(jsonSource, Value.class);
 mapper.writeValue(new File("result.json"), val);
 ```
 
+If another module needs to see the original bean serializer or deserializer,
+register `BlackbirdModule` first and the other module second. Databind runs
+these modifiers in reverse registration order. If Blackbird runs first, the
+other modifier may see a Blackbird placeholder and skip a bean it would
+otherwise handle. Where possible, use the bean type to decide which beans to
+handle instead of checking the exact serializer or deserializer class.
+
 No access setup is required beyond what stock databind already needs. On the
 module path, that is `opens your.package to tools.jackson.databind` for
 non-public classes and members; Blackbird adds no requirement of its own.
@@ -96,9 +103,7 @@ Blackbird defines the generated codecs in its own module.
 Blackbird generates a codec for a bean only where the generated code does
 what stock databind does. The codec is a copy of the stock deserializer or
 serializer whose main read or write method is generated. Inputs and features
-that the generated code does not handle go to the stock code. Other modifiers
-and databind's own checks therefore see the stock `BeanDeserializer`,
-`BuilderBasedDeserializer` or `BeanSerializer` types.
+that the generated code does not handle go to the stock code.
 
 Deserialization (JSON to POJOs):
 
