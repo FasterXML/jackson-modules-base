@@ -898,16 +898,16 @@ final class BeanReaderGenerator
                     cob.aload(ctxt);
                     cob.invokestatic(thisClass, absentMethodName(i), absentMethodType(t));
                     storeLocal(cob, t, componentSlot[i]);
+                    // If a later component fails, the stock creator must not
+                    // ask for this component's absent value a second time.
+                    IndexMaskCode.setBit(cob, seenSlot, i);
                     cob.labelBinding(present);
                 }
-                // The stock creator takes the filled components as supplied
-                // values, so it does not ask for their absent values again.
-                IndexMaskCode.setBits(cob, seenSlot, fillable);
                 cob.labelBinding(fillEnd);
                 cob.goto_(complete);
                 // An absent value threw, or is not the exact wrapper of a
-                // primitive component: stock computes the absent values again
-                // and reports or passes them as it does without Blackbird.
+                // primitive component: stock handles it and any remaining
+                // absent components.
                 cob.labelBinding(fillHandler);
                 cob.pop();
                 cob.goto_(slow);

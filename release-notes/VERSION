@@ -22,6 +22,13 @@ Active maintainers:
 === Releases ===
 ------------------------------------------------------------------------
 
+3.4.0 (not yet released)
+
+#412: (blackbird) Record read that fails on an absent component asks an earlier
+  absent-value provider twice
+ (reported by @franz1981)
+ (fix by @jakezwang)
+
 3.3.1 (13-Dec-2026)
 
 #378: (blackbird) Record codegen gated off for generic record components
