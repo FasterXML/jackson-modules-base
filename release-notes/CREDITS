@@ -86,4 +86,3 @@ Dmytro Shubchynskyi (@Shubchynskyi)
 * Contributed fix for #416: Keep separately wrapped JAXB lists
   distinct when their items share a name
  (3.4.0)
-
