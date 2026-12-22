@@ -125,7 +125,7 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
     // stock deserializeFromObject uses, so values from the document override
     // injected values exactly like stock.
     protected final void _injectValues(DeserializationContext ctxt, Object bean) {
-        injectValues(ctxt, bean);
+        injectValuesBeforeInput(ctxt, bean);
     }
 
     // A name the matcher does not know: stock handleUnknownVanilla (ignored
