@@ -78,7 +78,7 @@ public abstract class GeneratedBuilderBase extends BuilderBasedDeserializer
     }
 
     protected final void _injectValues(DeserializationContext ctxt, Object builder) {
-        injectValues(ctxt, builder);
+        injectValuesBeforeInput(ctxt, builder);
     }
 
     protected final void _handleUnknown(JsonParser p, DeserializationContext ctxt,
