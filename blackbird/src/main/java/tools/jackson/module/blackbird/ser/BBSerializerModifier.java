@@ -9,6 +9,7 @@ import tools.jackson.databind.ser.BeanSerializer;
 import tools.jackson.databind.ser.UnrolledBeanSerializer;
 import tools.jackson.databind.ser.ValueSerializerModifier;
 import tools.jackson.databind.ser.bean.BeanSerializerBase;
+import tools.jackson.databind.ser.std.DelegatingSerializer;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
 
@@ -45,6 +46,12 @@ public class BBSerializerModifier extends ValueSerializerModifier
     private ValueSerializer<?> doModify(BeanDescription.Supplier beanDescRef,
             ValueSerializer<?> serializer)
     {
+        // A wrapper from another modifier stays; its delegatee accelerates
+        if (serializer instanceof DelegatingSerializer) {
+            ValueSerializer<?> delegatee = serializer.getDelegatee();
+            ValueSerializer<?> modified = doModify(beanDescRef, delegatee);
+            return (modified == delegatee) ? serializer : serializer.replaceDelegatee(modified);
+        }
         if (serializer.getClass() != BeanSerializer.class
                 && serializer.getClass() != UnrolledBeanSerializer.class) {
             return skip(beanDescRef, serializer, "not a stock bean serializer");

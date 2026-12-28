@@ -76,12 +76,18 @@ Value val = mapper.readValue(jsonSource, Value.class);
 mapper.writeValue(new File("result.json"), val);
 ```
 
-If another module needs to see the original bean serializer or deserializer,
-register `BlackbirdModule` first and the other module second. Databind runs
-these modifiers in reverse registration order. If Blackbird runs first, the
-other modifier may see a Blackbird placeholder and skip a bean it would
-otherwise handle. Where possible, use the bean type to decide which beans to
-handle instead of checking the exact serializer or deserializer class.
+`BlackbirdModule` can be registered before or after modules that call
+`addSerializerModifier` or `addDeserializerModifier`: their modifiers see the
+stock bean serializers and deserializers. The order of those modules relative
+to each other matters as it does without Blackbird. Blackbird registers its own
+modifiers with `appendSerializerModifier` and `appendDeserializerModifier`,
+which run in registration order after all added ones. Register a module that
+also appends modifiers before `BlackbirdModule`, unless it needs to see what
+Blackbird installs.
+
+If a modifier wraps a bean serializer or deserializer, extend
+`DelegatingSerializer` or `DelegatingDeserializer`: Blackbird does not
+accelerate a bean inside any other wrapper.
 
 No access setup is required beyond what stock databind already needs. On the
 module path, that is `opens your.package to tools.jackson.databind` for

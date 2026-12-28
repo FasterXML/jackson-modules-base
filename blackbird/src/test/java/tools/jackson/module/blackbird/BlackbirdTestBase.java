@@ -253,8 +253,8 @@ public abstract class BlackbirdTestBase
      * Builder for a Blackbird mapper that records, per bean class, what
      * Blackbird's modifiers installed: the placeholder, or the stock
      * (de)serializer when a gate skipped the bean. Either map may be null.
-     * Modifiers run in reverse registration order, so the capture module
-     * registers before Blackbird to observe its result.
+     * Appended modifiers run in registration order, so the capture module
+     * registers after Blackbird to observe its result.
      */
     protected static JsonMapper.Builder capturingMapperBuilder(
             Map<Class<?>, ValueDeserializer<?>> desers, Map<Class<?>, ValueSerializer<?>> sers) {
@@ -264,32 +264,37 @@ public abstract class BlackbirdTestBase
     /** As {@link #capturingMapperBuilder(Map, Map)}, with the given Blackbird module. */
     protected static JsonMapper.Builder capturingMapperBuilder(BlackbirdModule blackbird,
             Map<Class<?>, ValueDeserializer<?>> desers, Map<Class<?>, ValueSerializer<?>> sers) {
-        SimpleModule capture = new SimpleModule("capture");
-        if (desers != null) {
-            capture.setDeserializerModifier(new ValueDeserializerModifier() {
-                private static final long serialVersionUID = 1L;
-                @Override
-                public ValueDeserializer<?> modifyDeserializer(DeserializationConfig cfg,
-                        BeanDescription.Supplier ref, ValueDeserializer<?> d) {
-                    desers.put(ref.getBeanClass(), d);
-                    return d;
+        SimpleModule capture = new SimpleModule("capture") {
+            private static final long serialVersionUID = 1L;
+            @Override
+            public void setupModule(SetupContext context) {
+                if (desers != null) {
+                    context.appendDeserializerModifier(new ValueDeserializerModifier() {
+                        private static final long serialVersionUID = 1L;
+                        @Override
+                        public ValueDeserializer<?> modifyDeserializer(DeserializationConfig cfg,
+                                BeanDescription.Supplier ref, ValueDeserializer<?> d) {
+                            desers.put(ref.getBeanClass(), d);
+                            return d;
+                        }
+                    });
                 }
-            });
-        }
-        if (sers != null) {
-            capture.setSerializerModifier(new ValueSerializerModifier() {
-                private static final long serialVersionUID = 1L;
-                @Override
-                public ValueSerializer<?> modifySerializer(SerializationConfig cfg,
-                        BeanDescription.Supplier ref, ValueSerializer<?> s) {
-                    sers.put(ref.getBeanClass(), s);
-                    return s;
+                if (sers != null) {
+                    context.appendSerializerModifier(new ValueSerializerModifier() {
+                        private static final long serialVersionUID = 1L;
+                        @Override
+                        public ValueSerializer<?> modifySerializer(SerializationConfig cfg,
+                                BeanDescription.Supplier ref, ValueSerializer<?> s) {
+                            sers.put(ref.getBeanClass(), s);
+                            return s;
+                        }
+                    });
                 }
-            });
-        }
+            }
+        };
         return JsonMapper.builder()
-                .addModule(capture)
-                .addModule(blackbird);
+                .addModule(blackbird)
+                .addModule(capture);
     }
 
     /** Blackbird mapper recording installed deserializers; see {@link #capturingMapperBuilder}. */

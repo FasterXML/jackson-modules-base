@@ -8,6 +8,7 @@ import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.deser.ValueDeserializerModifier;
 import tools.jackson.databind.deser.bean.BeanDeserializer;
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
+import tools.jackson.databind.deser.std.DelegatingDeserializer;
 import tools.jackson.databind.introspect.BeanPropertyDefinition;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
@@ -48,6 +49,12 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
     private ValueDeserializer<?> doModify(DeserializationConfig config,
             BeanDescription.Supplier beanDescRef, ValueDeserializer<?> deserializer)
     {
+        // A wrapper from another modifier stays; its delegatee accelerates
+        if (deserializer instanceof DelegatingDeserializer) {
+            ValueDeserializer<?> delegatee = deserializer.getDelegatee();
+            ValueDeserializer<?> modified = doModify(config, beanDescRef, delegatee);
+            return (modified == delegatee) ? deserializer : deserializer.replaceDelegatee(modified);
+        }
         if (deserializer.getClass() != BeanDeserializer.class
                 && deserializer.getClass() != BuilderBasedDeserializer.class) {
             return skip(beanDescRef, deserializer, "not a stock bean deserializer");
