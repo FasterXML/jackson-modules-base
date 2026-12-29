@@ -104,33 +104,85 @@ Blackbird defines the generated codecs in its own module.
 This API is experimental and can change in a minor release.
 
 Blackbird can generate its codecs at build time, as ordinary class files that
-you ship with the application. A mapper with
-`BlackbirdModule.withPrebakedCodecs()` uses those classes and defines no class
-at run time. Thus it also works in a GraalVM native image. The build and the
+you ship with the application. `new BlackbirdModule()` finds them, and
+generates the other codecs at run time. A GraalVM native image cannot generate
+codecs: there, a bean without a shipped codec stays stock. The build and the
 application need Java 25 or later.
 
-At build time, use a mapper with the configuration of the application's
-mapper:
+#### From the Java compiler
+
+Put `@PrebakeCodecs` on the class that makes the mapper of the application:
+
+```java
+@PrebakeCodecs({Order.class, Customer.class})
+public class AppMapper implements Supplier<ObjectMapper> {
+    @Override
+    public ObjectMapper get() {
+        return JsonMapper.builder().addModule(new BlackbirdModule()).build();
+    }
+}
+```
+
+Then give the `processor` jar of Blackbird to the compiler as an annotation
+processor. With Maven, in
+the configuration of the `maven-compiler-plugin`:
+
+```xml
+<annotationProcessorPaths>
+  <path>
+    <groupId>tools.jackson.module</groupId>
+    <artifactId>jackson-module-blackbird</artifactId>
+    <version>${jackson.version}</version>
+    <classifier>processor</classifier>
+  </path>
+</annotationProcessorPaths>
+```
+
+With Gradle:
+
+```groovy
+annotationProcessor "tools.jackson.module:jackson-module-blackbird:$jacksonVersion:processor"
+```
+
+When `javac` finishes, Blackbird makes an instance of the class in the
+compiler, gets the mapper, and writes the codecs next to the compiled classes.
+Thus the class must not need the running application, and it must not start
+threads or open connections.
+
+A codec that cannot be generated gives a compiler warning. With
+`@PrebakeCodecs(value = ..., strict = true)`, the compilation fails.
+
+Blackbird gets the class path from the compiler one file at a time. Thus
+`findAndAddModules()` can miss a module during the build. Add the modules by
+name.
+
+#### From another build step
+
+For a named module, a compiler other than `javac`, or classes that `javac` does
+not compile (for example Kotlin), run the generator after the compilation. Use
+the class path or module path of the application. The arguments are the
+directory of the classes and the names of the classes that have
+`@PrebakeCodecs`:
+
+```
+java -cp <class path> tools.jackson.module.blackbird.PrebakedCodecGenerator \
+    target/classes com.example.AppMapper
+```
+
+A framework can call the generator directly:
 
 ```java
 PrebakedCodecGenerator.Result result = PrebakedCodecGenerator.generate(
     mapper, List.of(Order.class, Customer.class));
-for (Map.Entry<String, byte[]> file : result.files().entrySet()) {
-    Path path = classesDir.resolve(file.getKey());
-    Files.createDirectories(path.getParent());
-    Files.write(path, file.getValue());
-}
+result.writeTo(classesDir);
 result.unaccelerated().forEach(u -> log.info(u.toString()));
 ```
 
-At run time:
-
-```java
-PrebakedBlackbirdModule blackbird = BlackbirdModule.withPrebakedCodecs();
-ObjectMapper mapper = JsonMapper.builder().addModule(blackbird).build();
-...
-log.info(blackbird.prebakedCodecs().summary());
-```
+`result.files()` has the same files for a framework that packages them itself.
+Ship all of them: the codecs, a marker file by which `new BlackbirdModule()`
+knows that there are codecs, and the reachability metadata for a native image.
+`writeTo()` replaces the files of an earlier call in the same directory, so
+give all types of one directory to one call.
 
 #### Which types to give
 
@@ -146,13 +198,11 @@ of the bean, so that the same class loader defines both.
 - A class of the JDK gets no codec, because an application cannot add a class
   to its package.
 - A sealed package accepts a codec only from the jar that seals it.
+- The compiler and `writeTo()` write all codecs to one directory. A codec for a
+  bean of another jar is found when one class loader has both, as on a usual
+  class path.
 - On the module path, a codec is part of the module of its bean. That module
   must have `requires tools.jackson.module.blackbird`.
-
-For a native image, register each class of `result.classNames()` for
-reflective construction. If the image must not contain the ClassFile API,
-exclude the service provider that uses it:
-`-H:ServiceLoaderFeatureExcludeServiceProviders=tools.jackson.module.blackbird.internal.DiscoveredBlackbirdModule`.
 
 #### When a codec is used
 
@@ -163,21 +213,37 @@ because of a mix-in or another naming strategy, it does not find the codec.
 Generate the codecs again when you upgrade Jackson or change a bean or the
 mapper.
 
-If a codec is missing or not usable, the bean keeps the stock (de)serializer.
+The module decides what happens to a bean that Blackbird supports and that has
+no usable codec:
+
+| Module | JVM | Native image |
+|---|---|---|
+| `new BlackbirdModule()` | generates a codec | stock |
+| `new BlackbirdModule().strict()` | generates a codec | fails |
+| `BlackbirdModule.withPrebakedCodecs()` | stock | stock |
+| `BlackbirdModule.withPrebakedCodecs().strict()` | fails | fails |
+
+On a JVM, `new BlackbirdModule()` also generates a codec for a bean that has a
+member which a prebaked codec cannot reach (see the next section), because the
+generated codec is faster.
+
+`withPrebakedCodecs()` defines no class at run time. Its
 `prebakedCodecs().lookups()` shows, for each bean class and direction, whether
-the mapper found a codec. To stop with an exception instead, use
-`BlackbirdModule.withPrebakedCodecs().failOnMissingCodec()`.
+the mapper found a codec. If a native image must not contain the ClassFile API,
+use this module, and exclude the service provider that uses that API:
+`-H:ServiceLoaderFeatureExcludeServiceProviders=tools.jackson.module.blackbird.internal.DiscoveredBlackbirdModule`.
 
 #### What stays stock
 
 `result.unaccelerated()` lists each type and each property that the generator
 met and that no codec accelerates, with the reason. `isFailure()` tells a
-failure from a type or property that Blackbird does not support. A build can
-fail on the first and log the second.
+failure from a type or property that Blackbird does not support. The compiler
+shows the first as a warning and the second as a note.
 
 The list does not contain a type that the generator did not meet, or a stack
 overflow in the generation of a deeply nested type. To find a type that is
-missing from the build, test the application with `failOnMissingCodec()`.
+missing from the build, test the application with
+`BlackbirdModule.withPrebakedCodecs().strict()`.
 
 A prebaked codec supports what a run-time codec supports, except that it is an
 ordinary class and must obey the access rules of Java:
@@ -192,6 +258,18 @@ ordinary class and must obey the access rules of Java:
 - A property that the bean inherits from a class of another class loader stays
   stock.
 - A hidden class gets no codec.
+
+### Strict mode
+
+By default, a bean stays stock when Blackbird fails to make its codec. To find
+such a bean, use `new BlackbirdModule().strict()`. Each use of the bean then
+fails with an exception that names it. The cause can be a failure in Blackbird,
+a codec over the size limit, or a stack overflow in the generation.
+
+A bean or property that Blackbird does not support stays stock also in strict
+mode. The system property
+`tools.jackson.module.blackbird.failOnCodegenError=true` makes each Blackbird
+module of the JVM strict.
 
 ## What is optimized?
 

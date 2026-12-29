@@ -29,10 +29,11 @@ Active maintainers:
  (reported by @franz1981)
  (fix by @jakezwang)
 
-#413: (blackbird) Prebaked codecs (experimental): `PrebakedCodecGenerator` generates
-  codec classes at build time, in the package of each bean, and reports what stays
-  stock; `BlackbirdModule.withPrebakedCodecs()` uses them and defines no class at run
-  time, also in a GraalVM native image. Needs Java 25 at build and at run time.
+#413: (blackbird) Prebaked codecs (experimental): Blackbird can generate its codec
+  classes at build time, from `javac` with `@PrebakeCodecs` or with
+  `PrebakedCodecGenerator`. `BlackbirdModule` uses them, also in a GraalVM native image.
+  `BlackbirdModule.withPrebakedCodecs()` defines no class at run time, and `strict()`
+  fails for a supported bean without a codec. Needs Java 25 at build and at run time.
  (contributed by @franz1981)
 
 3.3.1 (13-Dec-2026)

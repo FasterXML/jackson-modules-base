@@ -54,7 +54,7 @@ Every module follows the same pattern:
 
 ### Key module categories
 
-- **Performance (bytecode generation):** afterburner (Byte Buddy-based), blackbird (generated per-bean codecs through the JDK ClassFile API; a multi-release jar that builds on JDK 25+ and is active only on 25+; on Java 17-24 module discovery skips it and explicit `addModule` throws `IllegalStateException`, see `blackbird/README.md`) — both disable themselves automatically in GraalVM native images via `NativeImageUtil.isInNativeImage()` check in `setupModule`
+- **Performance (bytecode generation):** afterburner (Byte Buddy-based), blackbird (generated per-bean codecs through the JDK ClassFile API; a multi-release jar that builds on JDK 25+ and is active only on 25+; on Java 17-24 module discovery skips it and explicit `addModule` throws `IllegalStateException`, see `blackbird/README.md`) — both generate nothing in GraalVM native images (`NativeImageUtil.isInNativeImage()` check in `setupModule`); there, Blackbird uses only codecs generated at build time
 - **DI integration:** guice (javax.inject), guice7 (jakarta.inject) — note: guice's `ObjectMapperModule` implements Guice's `com.google.inject.Module`, not Jackson's `JacksonModule`
 - **Type materialization:** mrbean (generates implementations for interfaces/abstract classes, Byte Buddy-based)
 - **Annotation support:** jaxb (javax.xml.bind), jakarta-xmlbind (jakarta.xml.bind)
