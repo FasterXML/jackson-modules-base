@@ -8,6 +8,7 @@ import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.deser.ValueDeserializerModifier;
 import tools.jackson.databind.deser.bean.BeanDeserializer;
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
+import tools.jackson.databind.introspect.AnnotatedMember;
 import tools.jackson.databind.introspect.BeanPropertyDefinition;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
@@ -77,13 +78,16 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
         boolean declaresViews = config.getAnnotationIntrospector()
                 .findViews(config, beanDesc.getClassInfo()) != null;
         for (BeanPropertyDefinition def : beanDesc.findProperties()) {
-            if (def.findViews() != null) {
-                declaresViews = true;
-            }
-            if (def.getPrimaryMember() != null
-                    && config.getAnnotationIntrospector()
-                            .findUnwrappingNameTransformer(config, def.getPrimaryMember()) != null) {
-                return skip(beanDescRef, deserializer, "unwrapped property");
+            // No member is left of a read-only field, and these checks need one.
+            AnnotatedMember member = def.getPrimaryMember();
+            if (member != null) {
+                if (def.findViews() != null) {
+                    declaresViews = true;
+                }
+                if (config.getAnnotationIntrospector()
+                        .findUnwrappingNameTransformer(config, member) != null) {
+                    return skip(beanDescRef, deserializer, "unwrapped property");
+                }
             }
             if (def.getMetadata() != null && def.getMetadata().getMergeInfo() != null) {
                 return skip(beanDescRef, deserializer, "property merge");
