@@ -21,6 +21,8 @@ import tools.jackson.module.blackbird.ser.BBSerializerModifier;
  * registered after this one gives beans that copy's run-time codecs, and a
  * codec class whose loader resolves Blackbird's internal classes to that copy
  * is not found.
+ *<p>
+ * Experimental: can change in a minor release.
  *
  * @since 3.4
  */

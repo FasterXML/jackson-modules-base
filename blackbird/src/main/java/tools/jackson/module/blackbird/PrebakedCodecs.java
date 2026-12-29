@@ -18,6 +18,8 @@ import tools.jackson.module.blackbird.codegen.StaticCodecs;
  * also one from the codec's constructor, is handled as for a codec generated at
  * run time: a {@link StackOverflowError} leaves the bean stock, another is
  * rethrown.
+ *<p>
+ * Experimental: can change in a minor release.
  *
  * @since 3.4
  */
@@ -29,51 +31,17 @@ public final class PrebakedCodecs
     /**
      * One lookup, made when databind creates the (de)serializer of a bean (or
      * builder) class, not per value.
+     *
+     * @param found whether a shipped codec class for the bean loaded and its
+     *   instance took the place of the stock (de)serializer. Databind may still
+     *   adapt or replace it for a property (for example
+     *   {@code @JsonFormat(shape = ARRAY)}).
      */
-    public static final class Lookup
+    public record Lookup(String beanClassName, Direction direction, boolean found)
     {
-        private final String _beanClassName;
-        private final Direction _direction;
-        private final boolean _found;
-
-        private Lookup(String beanClassName, Direction direction, boolean found) {
-            _beanClassName = beanClassName;
-            _direction = direction;
-            _found = found;
-        }
-
-        public String beanClassName() {
-            return _beanClassName;
-        }
-
-        public Direction direction() {
-            return _direction;
-        }
-
-        /**
-         * Whether a shipped codec class for the bean loaded and its instance
-         * took the place of the stock (de)serializer. Databind may still adapt
-         * or replace it for a property (for example
-         * {@code @JsonFormat(shape = ARRAY)}).
-         */
-        public boolean found() {
-            return _found;
-        }
-
-        @Override
-        public boolean equals(Object o) {
-            return o instanceof Lookup l && _found == l._found && _direction == l._direction
-                    && _beanClassName.equals(l._beanClassName);
-        }
-
-        @Override
-        public int hashCode() {
-            return 31 * _beanClassName.hashCode() + 2 * _direction.ordinal() + (_found ? 1 : 0);
-        }
-
         @Override
         public String toString() {
-            return _beanClassName + " " + _direction + (_found ? " found" : " not found");
+            return beanClassName + " " + direction + (found ? " found" : " not found");
         }
     }
 
@@ -159,20 +127,12 @@ public final class PrebakedCodecs
 
     // Not Comparator.comparing: on JDK 25 its serializable lambdas loaded
     // ClassFile API classes that nothing else of a prebaked module loads
-    // (PrebakedReachabilityTest fails with it).
+    // (PrebakedClassLoadingTest fails with it).
     private static int order(Lookup a, Lookup b) {
         int c = a.beanClassName().compareTo(b.beanClassName());
         if (c == 0) {
             c = a.direction().compareTo(b.direction());
         }
         return (c != 0) ? c : Boolean.compare(a.found(), b.found());
-    }
-
-    /** One line for a log: how many of the distinct lookups found a prebaked codec. */
-    public String summary() {
-        List<Lookup> all = List.copyOf(_lookups);
-        long found = all.stream().filter(Lookup::found).count();
-        return "Blackbird prebaked codecs: " + found + " found, " + (all.size() - found)
-                + " not found (distinct bean class and direction lookups)";
     }
 }

@@ -67,7 +67,7 @@ public class PrebakeProcessorTest
                     "-processorpath", blackbird.toString(),
                     modular ? "-p" : "-cp", System.getProperty("java.class.path")
                             + java.io.File.pathSeparator + dir.resolve("lib"),
-                    "-d", out.toString()), null, fm.getJavaFileObjectsFromPaths(files)).call();
+                    "-Xlint:processing", "-d", out.toString()), null, fm.getJavaFileObjectsFromPaths(files)).call();
         }
         Path app = out.resolve("app");
         List<String> codecs = List.of();
@@ -85,6 +85,7 @@ public class PrebakeProcessorTest
         Compiled c = compile(dir, ORDER,
                 mapper("@PrebakeCodecs(Order.class)", "return new JsonMapper();"));
         assertTrue(c.success(), c.toString());
+        assertFalse(c.has(Diagnostic.Kind.WARNING, "PrebakeCodecs"), c.toString());
         assertEquals(2, c.codecs().size(), c.toString());
         assertTrue(c.codecs().get(0).startsWith("BBReader_Order_"), c.toString());
         assertTrue(Files.exists(dir.resolve("out/META-INF/tools.jackson.module.blackbird/codecs")));

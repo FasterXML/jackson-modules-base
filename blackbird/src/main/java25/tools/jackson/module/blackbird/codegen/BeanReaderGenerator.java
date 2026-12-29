@@ -891,8 +891,7 @@ final class BeanReaderGenerator
         cob.invokeinterface(CD_NULL_PROVIDER, "getNullValue", MTD_GET_NULL_VALUE);
     }
 
-    // Child codecs are reader or builder codecs; the constant receiver makes
-    // the call monomorphic either way.
+    // The constant receiver makes the call monomorphic.
     private static void emitChildCall(CodeBuilder cob, int parser, int ctxt, String childName) {
         ldcData(cob, childName, CD_VALUE_DESERIALIZER);
         cob.aload(parser).aload(ctxt);

@@ -154,7 +154,8 @@ A codec that cannot be generated gives a compiler warning. With
 
 Blackbird gets the class path from the compiler one file at a time. Thus
 `findAndAddModules()` can miss a module during the build. Add the modules by
-name.
+name. If two entries of the class path have the same class, the build can use
+the class of the later entry.
 
 #### From another build step
 
@@ -169,6 +170,11 @@ that `javac` wrote:
 java -cp <class path> tools.jackson.module.blackbird.PrebakedCodecGenerator \
     target/classes com.example.AppMapper
 ```
+
+In a named module, export or open the package of this class to
+`tools.jackson.module.blackbird`. The command writes only codecs for beans of
+the module of this class. For beans of another named module, run the command
+with a class of that module.
 
 A framework can call the generator directly:
 

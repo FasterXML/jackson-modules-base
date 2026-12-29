@@ -617,7 +617,7 @@ final class BBReaderFactory
         // STATIC (a link is carried): any bean deserializer, not only a codec,
         // as whether the child's codec exists yet depends on resolution order
         // and the class must not; the arm calls the property's deserializer.
-        if ((link != null) ? valueDeser instanceof BeanDeserializerBase && !raw.isPrimitive()
+        if ((link != null) ? valueDeser instanceof BeanDeserializerBase && callsDeserializer(valueDeser, raw)
                 : isCodec(valueDeser)) {
             return new GenProp(prop.getName(), Kind.CHILD, prop, raw, valueDeser, handle, link);
         }
