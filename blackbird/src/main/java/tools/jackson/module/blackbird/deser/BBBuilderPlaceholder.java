@@ -20,6 +20,9 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
 {
     private final boolean _declaresViews;
 
+    // See BBReaderPlaceholder
+    private final boolean _wrapped;
+
     private volatile ValueDeserializer<Object> _codec;
 
     // Set once resolution generated no codec
@@ -29,9 +32,10 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
     // contextualized state, made on first demoted contextualization
     private volatile BeanDeserializerBase _stock;
 
-    BBBuilderPlaceholder(BuilderBasedDeserializer src, boolean declaresViews) {
+    BBBuilderPlaceholder(BuilderBasedDeserializer src, boolean declaresViews, boolean wrapped) {
         super(src);
         _declaresViews = declaresViews;
+        _wrapped = wrapped;
     }
 
     @Override
@@ -62,7 +66,7 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
     @Override
     public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
         ValueDeserializer<?> contextual = super.createContextual(ctxt, property);
-        if (contextual != this) {
+        if (contextual != this || _wrapped) {
             return contextual;
         }
         ValueDeserializer<Object> codec = _codec;

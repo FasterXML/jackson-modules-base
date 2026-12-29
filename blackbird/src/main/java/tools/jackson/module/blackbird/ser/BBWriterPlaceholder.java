@@ -6,6 +6,7 @@ import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.BeanProperty;
 import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.jsontype.TypeSerializer;
 import tools.jackson.databind.ser.BeanSerializer;
 import tools.jackson.databind.ser.bean.BeanSerializerBase;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
@@ -27,14 +28,20 @@ final class BBWriterPlaceholder extends BeanSerializer
     // serializer as well.
     private final BeanSerializerBase _original;
 
+    // In the wrapper of another modifier. This instance then stays there and
+    // calls the writer: another delegatee would make databind replace the
+    // resolved wrapper with a copy that it does not resolve.
+    private final boolean _wrapped;
+
     private volatile ValueSerializer<Object> _codec;
 
     // Set (to _original) once resolution generated no writer
     private volatile BeanSerializerBase _stock;
 
-    BBWriterPlaceholder(BeanSerializerBase src) {
+    BBWriterPlaceholder(BeanSerializerBase src, boolean wrapped) {
         super(src);
         _original = src;
+        _wrapped = wrapped;
     }
 
     @Override
@@ -55,7 +62,7 @@ final class BBWriterPlaceholder extends BeanSerializer
     @Override
     public ValueSerializer<?> createContextual(SerializationContext ctxt, BeanProperty property) {
         ValueSerializer<?> contextual = super.createContextual(ctxt, property);
-        if (contextual != this) {
+        if (contextual != this || _wrapped) {
             return contextual;
         }
         ValueSerializer<Object> codec = _codec;
@@ -73,6 +80,17 @@ final class BBWriterPlaceholder extends BeanSerializer
             codec.serialize(value, g, ctxt);
         } else {
             super.serialize(value, g, ctxt);
+        }
+    }
+
+    @Override
+    public void serializeWithType(Object value, JsonGenerator g, SerializationContext ctxt,
+            TypeSerializer typeSer) {
+        ValueSerializer<Object> codec = _codec;
+        if (codec != null) {
+            codec.serializeWithType(value, g, ctxt, typeSer);
+        } else {
+            super.serializeWithType(value, g, ctxt, typeSer);
         }
     }
 }

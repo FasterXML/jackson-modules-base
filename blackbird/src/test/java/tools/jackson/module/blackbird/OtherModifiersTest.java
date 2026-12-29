@@ -1,6 +1,9 @@
 package tools.jackson.module.blackbird;
 
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import org.junit.jupiter.api.Test;
@@ -8,7 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonParser;
@@ -20,6 +23,7 @@ import tools.jackson.databind.deser.bean.BeanDeserializer;
 import tools.jackson.databind.deser.std.DelegatingDeserializer;
 import tools.jackson.databind.deser.std.StdDeserializer;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.jsontype.TypeSerializer;
 import tools.jackson.databind.module.SimpleModule;
 import tools.jackson.databind.ser.BeanSerializer;
 import tools.jackson.databind.ser.UnrolledBeanSerializer;
@@ -27,9 +31,6 @@ import tools.jackson.databind.ser.ValueSerializerModifier;
 import tools.jackson.databind.ser.std.DelegatingSerializer;
 import tools.jackson.databind.ser.std.StdSerializer;
 
-import tools.jackson.module.blackbird.internal.GeneratedBuilderBase;
-import tools.jackson.module.blackbird.internal.GeneratedReaderBase;
-import tools.jackson.module.blackbird.internal.GeneratedWriterBase;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -83,11 +84,11 @@ public class OtherModifiersTest extends BlackbirdTestBase
         public Built build() { return new Built(name); }
     }
 
-    /** Keeps the stock deserializer: it has a properties-based creator. */
+    /** Keeps the stock deserializer: it has a delegating creator. */
     public static class Created {
         final String name;
-        @JsonCreator
-        public Created(@JsonProperty("name") String name) { this.name = name; }
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public Created(Map<String, String> values) { this.name = values.get("name"); }
     }
 
     /*
@@ -236,8 +237,8 @@ public class OtherModifiersTest extends BlackbirdTestBase
         assertEquals(3, node.children.get(0).id);
         assertEquals(json, mapper.writeValueAsString(node));
 
-        assertInstanceOf(GeneratedReaderBase.class, rootReader(mapper, Node.class).getDelegatee());
-        assertInstanceOf(GeneratedWriterBase.class, rootWriter(mapper, Node.class).getDelegatee());
+        assertTrue(hasGeneratedCodec(rootReader(mapper, Node.class).getDelegatee()));
+        assertTrue(hasGeneratedCodec(rootWriter(mapper, Node.class).getDelegatee()));
     }
 
     @Test
@@ -253,10 +254,8 @@ public class OtherModifiersTest extends BlackbirdTestBase
         assertEquals("x", account.user);
         assertEquals(json, mapper.writeValueAsString(account));
 
-        assertInstanceOf(GeneratedReaderBase.class,
-                rootReader(mapper, Account.class).getDelegatee().getDelegatee());
-        assertInstanceOf(GeneratedWriterBase.class,
-                rootWriter(mapper, Account.class).getDelegatee().getDelegatee());
+        assertTrue(hasGeneratedCodec(rootReader(mapper, Account.class).getDelegatee().getDelegatee()));
+        assertTrue(hasGeneratedCodec(rootWriter(mapper, Account.class).getDelegatee().getDelegatee()));
     }
 
     @Test
@@ -264,7 +263,7 @@ public class OtherModifiersTest extends BlackbirdTestBase
         JsonMapper mapper = Order.BLACKBIRD_LAST.mapperWith(tag("built", BuiltBuilder.class));
 
         assertEquals("x", mapper.readValue(a2q("{'built':{'name':'x'}}"), Built.class).name);
-        assertInstanceOf(GeneratedBuilderBase.class, rootReader(mapper, Built.class).getDelegatee());
+        assertTrue(hasGeneratedCodec(rootReader(mapper, Built.class).getDelegatee()));
     }
 
     @Test
@@ -272,6 +271,182 @@ public class OtherModifiersTest extends BlackbirdTestBase
         JsonMapper mapper = Order.BLACKBIRD_LAST.mapperWith(tag("created", Created.class));
 
         assertEquals("x", mapper.readValue(a2q("{'created':{'name':'x'}}"), Created.class).name);
-        assertEquals(BeanDeserializer.class, rootReader(mapper, Created.class).getDelegatee().getClass());
+        assertFalse(hasGeneratedCodec(rootReader(mapper, Created.class).getDelegatee()));
+    }
+
+    public static class Pet {
+        public String name = "n";
+        public int age;
+
+        public int getNext() {
+            if (age < 0) {
+                throw new IllegalStateException("age: " + age);
+            }
+            return age + 1;
+        }
+
+        public void setNext(int next) { }
+    }
+
+    public static class Owner {
+        public Pet pet = new Pet();
+        @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
+        public Object typed = new Pet();
+    }
+
+    /** Needs what it gets in resolve(), which databind calls once. */
+    static class ResolvedDeserializer extends DelegatingDeserializer {
+        private final Function<ValueDeserializer<?>, ValueDeserializer<?>> copy;
+        private String prefix;
+
+        ResolvedDeserializer(ValueDeserializer<?> delegatee,
+                Function<ValueDeserializer<?>, ValueDeserializer<?>> copy) {
+            super(delegatee);
+            this.copy = copy;
+        }
+
+        @Override
+        protected ValueDeserializer<?> newDelegatingInstance(ValueDeserializer<?> delegatee) {
+            return copy.apply(delegatee);
+        }
+
+        @Override
+        public void resolve(DeserializationContext ctxt) {
+            super.resolve(ctxt);
+            prefix = "read:";
+        }
+
+        @Override
+        public Object deserialize(JsonParser p, DeserializationContext ctxt) {
+            Pet pet = (Pet) super.deserialize(p, ctxt);
+            pet.name = prefix.concat(pet.name);
+            return pet;
+        }
+    }
+
+    static class ResolvedSerializer extends DelegatingSerializer {
+        private final Function<ValueSerializer<?>, ValueSerializer<?>> copy;
+        private String name;
+
+        ResolvedSerializer(ValueSerializer<?> delegatee,
+                Function<ValueSerializer<?>, ValueSerializer<?>> copy) {
+            super(delegatee);
+            this.copy = copy;
+        }
+
+        @SuppressWarnings("unchecked")
+        @Override
+        protected ValueSerializer<Object> newDelegatingInstance(ValueSerializer<?> delegatee) {
+            return (ValueSerializer<Object>) copy.apply(delegatee);
+        }
+
+        @Override
+        public void resolve(SerializationContext ctxt) {
+            super.resolve(ctxt);
+            name = "written";
+        }
+
+        @Override
+        public void serialize(Object value, JsonGenerator g, SerializationContext ctxt) {
+            ((Pet) value).name = name.toString();
+            super.serialize(value, g, ctxt);
+        }
+
+        @Override
+        public void serializeWithType(Object value, JsonGenerator g, SerializationContext ctxt,
+                TypeSerializer typeSer) {
+            ((Pet) value).name = name.toString();
+            super.serializeWithType(value, g, ctxt, typeSer);
+        }
+    }
+
+    /** What the method of a wrapper that copies it does. */
+    enum Copies {
+        COPY, NULL, DELEGATEE, FAILS;
+
+        <T> T of(T copy, T delegatee) {
+            return switch (this) {
+                case COPY -> copy;
+                case NULL -> null;
+                case DELEGATEE -> delegatee;
+                case FAILS -> throw new UnsupportedOperationException();
+            };
+        }
+
+        ValueDeserializer<?> wrap(ValueDeserializer<?> d) {
+            return new ResolvedDeserializer(d, d2 -> of(wrap(d2), d2));
+        }
+
+        ValueSerializer<?> wrap(ValueSerializer<?> s) {
+            return new ResolvedSerializer(s, s2 -> of(wrap(s2), s2));
+        }
+
+        SimpleModule module() {
+            return new SimpleModule("resolved")
+                .setSerializerModifier(new ValueSerializerModifier() {
+                    private static final long serialVersionUID = 1L;
+                    @Override
+                    public ValueSerializer<?> modifySerializer(SerializationConfig config,
+                            BeanDescription.Supplier ref, ValueSerializer<?> s) {
+                        return (ref.getBeanClass() == Pet.class) ? wrap(s) : s;
+                    }
+                })
+                .setDeserializerModifier(new ValueDeserializerModifier() {
+                    private static final long serialVersionUID = 1L;
+                    @Override
+                    public ValueDeserializer<?> modifyDeserializer(DeserializationConfig config,
+                            BeanDescription.Supplier ref, ValueDeserializer<?> d) {
+                        return (ref.getBeanClass() == Pet.class) ? wrap(d) : d;
+                    }
+                });
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Copies.class)
+    public void wrappedBeanAsWithoutBlackbird(Copies copies) {
+        JsonMapper stock = JsonMapper.builder().addModule(copies.module()).build();
+        assertEquals("read:x", stock.readValue(a2q("{'name':'x'}"), Pet.class).name);
+
+        Pet failing = new Pet();
+        failing.age = -1;
+        Owner failingInside = new Owner();
+        failingInside.pet = failing;
+        Owner failingTyped = new Owner();
+        failingTyped.typed = failing;
+        for (Order order : Order.values()) {
+            JsonMapper mapper = order.mapperWith(copies.module());
+            for (Object value : List.of(new Pet(), new Owner(), failing, failingInside,
+                    failingTyped)) {
+                assertEquals(outcome(() -> stock.writeValueAsString(value)),
+                        outcome(() -> mapper.writeValueAsString(value)), order.name());
+            }
+            String typed = "'typed':{'@class':'" + Pet.class.getName() + "','name':'y'";
+            for (String doc : List.of("{'pet':{'name':'x','age':3}," + typed + "}}",
+                    "{'pet':{'name':'x','age':'?'}}", "{'pet':{'unknown':1}}", "{'pet':[1]}",
+                    "{'pet':null}", "{" + typed + ",'age':{}}}")) {
+                assertEquals(outcome(() -> name(stock.readValue(a2q(doc), Owner.class))),
+                        outcome(() -> name(mapper.readValue(a2q(doc), Owner.class))),
+                        order + " " + doc);
+            }
+            boolean accelerates = (copies == Copies.COPY);
+            assertEquals(accelerates,
+                    hasGeneratedCodec(rootReader(mapper, Pet.class).getDelegatee()));
+            assertEquals(accelerates,
+                    hasGeneratedCodec(rootWriter(mapper, Pet.class).getDelegatee()));
+        }
+    }
+
+    private static String name(Owner owner) {
+        return ((owner.pet == null) ? null : owner.pet.name) + " " + ((Pet) owner.typed).name;
+    }
+
+    // Exceptions by class, message and path.
+    private static String outcome(Supplier<String> call) {
+        try {
+            return call.get();
+        } catch (RuntimeException e) {
+            return e.toString();
+        }
     }
 }

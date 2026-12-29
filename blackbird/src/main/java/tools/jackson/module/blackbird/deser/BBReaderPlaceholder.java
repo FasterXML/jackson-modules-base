@@ -31,6 +31,11 @@ final class BBReaderPlaceholder extends BeanDeserializer
     // disabled DEFAULT_VIEW_INCLUSION forces onto unannotated properties).
     private final boolean _declaresViews;
 
+    // In the wrapper of another modifier. This instance then stays there and
+    // calls the codec: another delegatee would make databind replace the
+    // resolved wrapper with a copy that it does not resolve.
+    private final boolean _wrapped;
+
     private volatile ValueDeserializer<Object> _codec;
 
     // Set once resolution generated no codec
@@ -40,9 +45,10 @@ final class BBReaderPlaceholder extends BeanDeserializer
     // contextualized state, made on first demoted contextualization
     private volatile BeanDeserializerBase _stock;
 
-    BBReaderPlaceholder(BeanDeserializer src, boolean declaresViews) {
+    BBReaderPlaceholder(BeanDeserializer src, boolean declaresViews, boolean wrapped) {
         super(src);
         _declaresViews = declaresViews;
+        _wrapped = wrapped;
     }
 
     @Override
@@ -71,7 +77,7 @@ final class BBReaderPlaceholder extends BeanDeserializer
     @Override
     public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
         ValueDeserializer<?> contextual = super.createContextual(ctxt, property);
-        if (contextual != this) {
+        if (contextual != this || _wrapped) {
             return contextual;
         }
         ValueDeserializer<Object> codec = _codec;

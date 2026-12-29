@@ -36,7 +36,7 @@ public class BBSerializerModifier extends ValueSerializerModifier
         // IncompatibleClassChangeError from getEnclosingClass), and an
         // acceleration modifier must never break a bean stock databind handles.
         try {
-            return doModify(beanDescRef, serializer);
+            return doModify(beanDescRef, serializer, false);
         } catch (RuntimeException | LinkageError e) {
             CodegenFallbacks.gateFailure(beanDescRef.getBeanClass(), e);
             return serializer;
@@ -44,13 +44,21 @@ public class BBSerializerModifier extends ValueSerializerModifier
     }
 
     private ValueSerializer<?> doModify(BeanDescription.Supplier beanDescRef,
-            ValueSerializer<?> serializer)
+            ValueSerializer<?> serializer, boolean wrapped)
     {
         // A wrapper from another modifier stays; its delegatee accelerates
         if (serializer instanceof DelegatingSerializer) {
             ValueSerializer<?> delegatee = serializer.getDelegatee();
-            ValueSerializer<?> modified = doModify(beanDescRef, delegatee);
-            return (modified == delegatee) ? serializer : serializer.replaceDelegatee(modified);
+            ValueSerializer<?> modified = doModify(beanDescRef, delegatee, true);
+            if (modified == delegatee) {
+                return serializer;
+            }
+            // Stock databind seldom asks a wrapper for a copy, so a defect of
+            // that method must not have an effect here.
+            ValueSerializer<?> copy = serializer.replaceDelegatee(modified);
+            return (copy != null && copy.getClass() == serializer.getClass()
+                    && copy.getDelegatee() == modified) ? copy
+                            : skip(beanDescRef, serializer, "wrapper that does not copy itself");
         }
         if (serializer.getClass() != BeanSerializer.class
                 && serializer.getClass() != UnrolledBeanSerializer.class) {
@@ -68,7 +76,7 @@ public class BBSerializerModifier extends ValueSerializerModifier
                 && beanClass.getEnclosingClass() != null) {
             return skip(beanDescRef, serializer, "non-static inner class");
         }
-        return new BBWriterPlaceholder((BeanSerializerBase) serializer);
+        return new BBWriterPlaceholder((BeanSerializerBase) serializer, wrapped);
     }
 
     private static ValueSerializer<?> skip(BeanDescription.Supplier beanDescRef,
