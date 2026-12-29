@@ -9,12 +9,13 @@ import tools.jackson.databind.deser.ValueDeserializerModifier;
 import tools.jackson.databind.deser.bean.BeanDeserializer;
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
 import tools.jackson.databind.introspect.BeanPropertyDefinition;
+import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
 
 /**
- * Wraps eligible stock bean deserializers in a placeholder that generates a
- * per-bean codec at resolve time (ClassFile API hidden class). Every gate that
+ * Wraps eligible stock bean deserializers in a placeholder that gets a per-bean
+ * codec at resolve time (one it generates, or a prebaked one). Every gate that
  * fails leaves the stock deserializer in place, so behavior never changes for
  * beans the generator does not fully understand. Most gates run at resolve
  * time, on the resolved stock deserializer (see BBReaderFactory); this
@@ -24,9 +25,18 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
 {
     private static final long serialVersionUID = 1L;
 
+    // StaticCodecs.Hidden: HIDDEN linkage (generate); otherwise the source of STATIC codecs
+    private final StaticCodecs _staticCodecs;
+
     // Member access rides databind's own fixAccess (see MemberHandles), so
     // no lookup is needed.
-    public BBDeserializerModifier() { }
+    public BBDeserializerModifier() {
+        _staticCodecs = new StaticCodecs.Hidden();
+    }
+
+    public BBDeserializerModifier(StaticCodecs staticCodecs) {
+        _staticCodecs = staticCodecs;
+    }
 
     @Override
     public ValueDeserializer<?> modifyDeserializer(DeserializationConfig config,
@@ -90,9 +100,10 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
             }
         }
         if (deserializer instanceof BuilderBasedDeserializer builder) {
-            return new BBBuilderPlaceholder(builder, declaresViews);
+            return new BBBuilderPlaceholder(builder, declaresViews, _staticCodecs);
         }
-        return new BBReaderPlaceholder((BeanDeserializer) deserializer, declaresViews);
+        return new BBReaderPlaceholder((BeanDeserializer) deserializer, declaresViews,
+                _staticCodecs);
     }
 
     private static ValueDeserializer<?> skip(BeanDescription.Supplier beanDescRef,

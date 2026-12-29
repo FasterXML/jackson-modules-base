@@ -1,0 +1,198 @@
+package tools.jackson.module.blackbird.codegen;
+
+import java.lang.reflect.Executable;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Member;
+import java.lang.reflect.Method;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+
+import tools.jackson.core.sym.PropertyNameMatcher;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.deser.bean.BeanDeserializerBase;
+import tools.jackson.databind.deser.bean.BeanPropertyMap;
+import tools.jackson.databind.ser.bean.BeanSerializerBase;
+import tools.jackson.databind.util.NativeImageUtil;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
+import tools.jackson.module.blackbird.codegen.ReaderCodegen.Construction;
+import tools.jackson.module.blackbird.codegen.ReaderCodegen.GenProp;
+import tools.jackson.module.blackbird.codegen.ReaderCodegen.ViewStrategy;
+import tools.jackson.module.blackbird.codegen.WriterCodegen.GenWProp;
+import tools.jackson.module.blackbird.internal.ClassDataBootstrap;
+import tools.jackson.module.blackbird.internal.CodecArguments;
+import tools.jackson.module.blackbird.internal.GeneratedBuilderBase;
+import tools.jackson.module.blackbird.internal.GeneratedReaderBase;
+import tools.jackson.module.blackbird.internal.GeneratedWriterBase;
+import tools.jackson.module.blackbird.internal.WriteHelpers;
+
+/**
+ * Where a module in STATIC linkage gets its codecs. A codec is HIDDEN, a
+ * hidden class defined at run time that reaches the bean's members through
+ * method handles and other values in its class data; or STATIC, an ordinary
+ * class that links the bean's public members by name and takes its other
+ * values from CodecArguments, so that it can be emitted at build time and
+ * shipped. STATIC codecs are the classes shipped with the application at run
+ * time, or classes emitted and defined on demand at build time and in tests.
+ * Not API.
+ */
+@FunctionalInterface
+public interface StaticCodecs
+{
+    /** The codec of the plan (an instance of its class), or null: the bean stays stock. */
+    Object codec(Plan plan) throws ReflectiveOperationException;
+
+    /** Told of a failure that left the bean stock (only StaticCodecGenerator listens). */
+    default void failed(Class<?> beanClass, Direction direction, Throwable failure) { }
+
+    /** False in HIDDEN linkage. */
+    default boolean linksStatically() {
+        return true;
+    }
+
+    /** The bean's writer, or null: the bean stays stock. */
+    default ValueSerializer<Object> writer(Class<?> beanClass, List<GenWProp> props,
+            BeanSerializerBase fallback, ViewStrategy views, boolean includeByDefault,
+            boolean nativePolyWrites) throws ReflectiveOperationException {
+        return WriterCodegen.provide(this, beanClass, props, fallback, views, includeByDefault,
+                nativePolyWrites);
+    }
+
+    /** The bean's reader, or null: the bean stays stock. */
+    default ValueDeserializer<Object> reader(Class<?> beanClass, List<GenProp> props,
+            PropertyNameMatcher matcher, int[] matchArms, BeanDeserializerBase source,
+            BeanPropertyMap beanProps, Construction construction, boolean injectables,
+            ViewStrategy views, String[] localNames) throws ReflectiveOperationException {
+        return ReaderCodegen.provide(this, beanClass, props, matcher, matchArms, source,
+                beanProps, construction, injectables, views, localNames);
+    }
+
+    /**
+     * HIDDEN linkage: codecs generated and defined at run time. Only the
+     * modifiers' no-argument constructors create one, so that no code
+     * reachable from a module in STATIC linkage calls the generators, the
+     * emitters or a class definer.
+     */
+    final class Hidden implements StaticCodecs, java.io.Serializable
+    {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public Object codec(Plan plan) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean linksStatically() {
+            return false;
+        }
+
+        @Override
+        public ValueSerializer<Object> writer(Class<?> beanClass, List<GenWProp> props,
+                BeanSerializerBase fallback, ViewStrategy views, boolean includeByDefault,
+                boolean nativePolyWrites) throws ReflectiveOperationException {
+            return WriterCodegen.generate(beanClass, props, fallback, views, includeByDefault,
+                    nativePolyWrites);
+        }
+
+        @Override
+        public ValueDeserializer<Object> reader(Class<?> beanClass, List<GenProp> props,
+                PropertyNameMatcher matcher, int[] matchArms, BeanDeserializerBase source,
+                BeanPropertyMap beanProps, Construction construction, boolean injectables,
+                ViewStrategy views, String[] localNames) throws ReflectiveOperationException {
+            return ReaderCodegen.generate(beanClass, props, matcher, matchArms, source,
+                    beanProps, construction, injectables, views, localNames);
+        }
+    }
+
+    // Generated code names only the JDK's classes, its own, those of the
+    // linked members, and these. Descs.of refuses a non-JDK class not listed;
+    // members' classes and names given to ClassDesc.of do not pass through it.
+    List<Class<?>> NAMED = List.of(tools.jackson.core.JsonGenerator.class,
+            tools.jackson.core.JsonParser.class, tools.jackson.core.JsonToken.class,
+            tools.jackson.core.SerializableString.class,
+            tools.jackson.core.sym.PropertyNameMatcher.class,
+            tools.jackson.core.type.WritableTypeId.class,
+            tools.jackson.databind.DeserializationContext.class,
+            tools.jackson.databind.DeserializationFeature.class,
+            tools.jackson.databind.SerializationContext.class,
+            tools.jackson.databind.ValueDeserializer.class,
+            tools.jackson.databind.deser.NullValueProvider.class,
+            tools.jackson.databind.deser.SettableBeanProperty.class,
+            tools.jackson.databind.deser.UnresolvedForwardReference.class,
+            tools.jackson.databind.deser.ValueInstantiator.class,
+            tools.jackson.databind.deser.bean.BeanDeserializer.class,
+            tools.jackson.databind.deser.bean.BeanPropertyMap.class,
+            tools.jackson.databind.deser.bean.BuilderBasedDeserializer.class,
+            tools.jackson.databind.deser.impl.NullsConstantProvider.class,
+            tools.jackson.databind.jsontype.TypeSerializer.class,
+            tools.jackson.databind.ser.BeanPropertyWriter.class,
+            tools.jackson.databind.ser.PropertyWriter.class,
+            tools.jackson.databind.ser.bean.BeanSerializerBase.class,
+            CodecArguments.class, ClassDataBootstrap.class, GeneratedBuilderBase.class,
+            GeneratedReaderBase.class, GeneratedWriterBase.class, WriteHelpers.class);
+
+    /**
+     * A codec as Blackbird plans it: the key covers everything the class
+     * bytes depend on, and the class name carries the bean name and a digest
+     * of the key. emitted: the emitter's input, a ReaderCodegen.Plan or a
+     * WriterCodegen.Plan. linked: the classes the codec links (NAMED, the bean,
+     * and the declaring classes and descriptor types of its members).
+     */
+    record Plan(Class<?> beanClass, Direction direction, String key, String className,
+            Object emitted, CodecArguments args, Class<?> base,
+            Collection<Class<?>> linked)
+    {
+        /**
+         * A new codec of the given class, or null when it does not extend the
+         * expected base or its class loader resolves a linked class to
+         * another class than the plan's (its accesses would then fail, or
+         * reach another class, after the bean's processing started). In a
+         * native image every class has one definition.
+         */
+        public Object instantiate(Class<?> codecClass) throws ReflectiveOperationException {
+            if (!base.isAssignableFrom(codecClass)) {
+                return null;
+            }
+            if (!NativeImageUtil.isInNativeImage()) {
+                for (Class<?> c : linked) {
+                    while (c.isArray()) {
+                        c = c.getComponentType();
+                    }
+                    if (!c.isPrimitive()
+                            && Class.forName(c.getName(), false, codecClass.getClassLoader()) != c) {
+                        String type = c.getName();
+                        CodegenDebug.log(() -> direction + " prebaked codec of "
+                                + beanClass.getName() + " not found: its class loader resolves "
+                                + type + " to another class");
+                        return null;
+                    }
+                }
+            }
+            try {
+                return codecClass.getConstructor(CodecArguments.class).newInstance(args);
+            } catch (InvocationTargetException e) {
+                if (e.getCause() instanceof VirtualMachineError vme) {
+                    throw vme; // as if the constructor were called directly
+                }
+                throw e;
+            }
+        }
+    }
+
+    // The classes an access to the member links: its owner and every type its
+    // descriptor names (loader-constrained even where a value is only passed on).
+    static void addLinked(Collection<Class<?>> linked, Member member) {
+        linked.add(member.getDeclaringClass());
+        if (member instanceof Executable e) {
+            Collections.addAll(linked, e.getParameterTypes());
+        }
+        if (member instanceof Method m) {
+            linked.add(m.getReturnType());
+        } else if (member instanceof Field f) {
+            linked.add(f.getType());
+        }
+    }
+}

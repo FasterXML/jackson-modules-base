@@ -98,8 +98,9 @@ public abstract class GeneratedWriterBase extends BeanSerializer
 
     // BeanPropertyWriter's self-reference handling and serializer state are
     // protected; the copy constructor carries the writer's state over. A
-    // child arm exists only for a writer whose serializer is a generated
-    // writer (BBWriterFactory.classify), so _serializer is always set.
+    // child arm exists only for a writer whose serializer is a bean
+    // serializer (a generated writer in a writer generated at run time;
+    // BBWriterFactory), so _serializer is always set.
     private static final class SelfReferenceProbe extends BeanPropertyWriter {
         SelfReferenceProbe(BeanPropertyWriter base) {
             super(base);

@@ -203,6 +203,74 @@ that generates a deserializer and a serializer class per bean with the JDK Class
             <tools.jackson.module.blackbird.failOnCodegenError>true</tools.jackson.module.blackbird.failOnCodegenError>
           </systemPropertyVariables>
         </configuration>
+        <executions>
+          <!-- The suite again, with the mappers of BlackbirdTestBase using STATIC
+               (prebaked-style) codecs, emitted and defined in this JVM on demand
+               (testutil.StaticCodecsTestMode). The default execution stays HIDDEN. -->
+          <execution>
+            <id>static-codecs</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <reportsDirectory>${project.build.directory}/surefire-reports-static</reportsDirectory>
+              <systemPropertyVariables>
+                <tools.jackson.module.blackbird.test.staticCodecs>true</tools.jackson.module.blackbird.test.staticCodecs>
+              </systemPropertyVariables>
+              <!-- The only tests left out of the STATIC run, each after its reason: it
+                   asserts a fact that holds for HIDDEN codecs only. It is surefire's `test`
+                   parameter because includes/excludes refuse method filters; so -Dtest on the
+                   command line does not narrow this execution. Its first line is surefire's
+                   default includes (with `test` set, they no longer apply by themselves). -->
+              <test>
+                **/Test*.java, **/*Test.java, **/*Tests.java, **/*TestCase.java,
+                <!-- a hidden bean class cannot be named by an ordinary class, so STATIC
+                     gives it no codec; both tests assert a generated reader -->
+                !HiddenBeanClassTest,
+                <!-- asserts the run-time-defined codegen.WriteHelpers; STATIC writers call
+                     the shipped internal.WriteHelpers -->
+                !SharedWriteHelpersTest#writersCallOneSharedHelperClass,
+                <!-- reads HIDDEN dump file names (<bean>-reader.class); STATIC dumps are
+                     named <codec class name>.class -->
+                !ArrayShapeNoCodecTest#arrayShapeGeneratesNoCodec,
+                <!-- private / package-private classes and members, which HIDDEN reaches
+                     through a private lookup and STATIC cannot link (the linkability gate):
+                     private or package-private builders / built classes are gated (build
+                     method access), a package-private record too, or one with a
+                     component of a package-private type (record ctor access), a
+                     private field is a STOCK arm; each test asserts a codec or an
+                     accelerated arm for such a bean -->
+                !BBCodecEngagementTest#testPrivateBuilderGenerates,
+                !BBCodecFieldTest#testPrivateFieldAccelerates,
+                !PackagePrivateBeanTest#testPackagePrivateRecord,
+                !BBCodecRecordAbsentTest#testDefaults,
+                !BBCodecRecordAbsentTest#testFeatures,
+                !TestInaccessibleSetterTypes#testInaccessibleParameterTypeOnBuilder,
+                !TestBuilders#testBuilderNullHandlingMatchesVanilla,
+                !TestBuilders#testCopyingBuilderSkipsReflection,
+                !TestBuilders#testMutableBuilderSkipsReflection,
+                !TestBuilders#testNullReturningBuilderForAllTypes,
+                !TestBuilders#testPolymorphicNullMatchesVanilla,
+                !TestBuilders#testThrowingSetterMatchesVanilla,
+                !TestBuilders#testUnusableBuilderInstanceMatchesVanilla,
+                !TestBuilders#testValueOfAnotherTypeMatchesVanilla,
+                !TestBuilders#testVoidSetterBuilder,
+                <!-- its class loader defines the bean anew on every loadClass call, so the
+                     codec's loader cannot resolve the bean's name to the same class; a
+                     STATIC codec names the bean symbolically and the identity check makes it
+                     a miss (stock); HIDDEN binds the Class object -->
+                !ChildClassloaderTest#testLoadInChildClassloader,
+                <!-- the fluent setter's return type is defined again by the bean's loader; a
+                     STATIC codec is used only if its loader resolves every type in a linked
+                     member's descriptor (which the JVM constrains when it links the call) to
+                     the member's, so that check loads the type through the codec's loader,
+                     finds the other copy, and the bean stays stock -->
+                !TestInaccessibleSetterTypes#testShadowedReturnType,
+                !TestInaccessibleSetterTypes#testReturnTypeIsNotLoaded
+              </test>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <!-- 29-Apr-2025, tatu: SBOM generation [JSTEP-14] -->
       <plugin>

@@ -168,6 +168,34 @@ jar on older JDKs. This module is test-only and is never published.</description
             <tools.jackson.module.blackbird.failOnCodegenError>true</tools.jackson.module.blackbird.failOnCodegenError>
           </systemPropertyVariables>
         </configuration>
+        <executions>
+          <!-- The suite again, with the mappers of DifferentialTestBase and BlackbirdInjectionTestBase using STATIC
+               (prebaked-style) codecs, emitted and defined in this JVM on demand
+               (testutil.StaticCodecsTestMode). The default execution stays HIDDEN. -->
+          <execution>
+            <id>static-codecs</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <reportsDirectory>${project.build.directory}/surefire-reports-static</reportsDirectory>
+              <systemPropertyVariables>
+                <tools.jackson.module.blackbird.test.staticCodecs>true</tools.jackson.module.blackbird.test.staticCodecs>
+              </systemPropertyVariables>
+              <!-- The only tests left out of the STATIC run, each after its reason: it
+                   asserts a fact that holds for HIDDEN codecs only. It is surefire's `test`
+                   parameter because includes/excludes refuse method filters; so -Dtest on the
+                   command line does not narrow this execution. Its first line is surefire's
+                   default includes (with `test` set, they no longer apply by themselves). -->
+              <test>
+                **/Test*.java, **/*Test.java, **/*Tests.java, **/*TestCase.java,
+                <!-- reads HIDDEN dump file names (<bean>-reader.class); STATIC dumps are
+                     named <codec class name>.class -->
+                !WideBeanTest#generatedMethodsStayWithinTheLimit
+              </test>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

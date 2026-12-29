@@ -23,6 +23,7 @@ import tools.jackson.module.blackbird.codegen.ReaderCodegen.ViewStrategy;
 import tools.jackson.module.blackbird.codegen.WriterCodegen.GenWProp;
 import tools.jackson.module.blackbird.codegen.WriterCodegen.WKind;
 import tools.jackson.module.blackbird.internal.GeneratedWriterBase;
+import tools.jackson.module.blackbird.internal.WriteHelpers;
 
 /**
  * Emits the class file of a hidden-class serializer for one bean (see
@@ -47,6 +48,8 @@ final class BeanWriterGenerator
             Descs.of(GeneratedWriterBase.class);
     private static final ClassDesc CD_BEAN_SER_BASE = Descs.of(BeanSerializerBase.class);
     private static final ClassDesc CD_WRITE_HELPERS = ClassDesc.of(WriterCodegen.HELPERS_CLASS);
+    // STATIC writers are outside this package: they call the public copy.
+    private static final ClassDesc CD_STATIC_WRITE_HELPERS = Descs.of(WriteHelpers.class);
 
     private static final MethodTypeDesc MTD_SERIALIZE = MethodTypeDesc.of(ConstantDescs.CD_void,
             ConstantDescs.CD_Object, CD_JSON_GENERATOR, CD_SER_CONTEXT);
@@ -100,13 +103,19 @@ final class BeanWriterGenerator
     private BeanWriterGenerator() {}
 
     private static void ldcData(CodeBuilder cob, String name, ClassDesc type) {
-        cob.ldc(Descs.classDataEntry(name, type));
+        BeanReaderGenerator.ldcData(cob, name, type);
+    }
+
+    private static ClassDesc helpers() {
+        return (BeanReaderGenerator.staticTarget() == null)
+                ? CD_WRITE_HELPERS : CD_STATIC_WRITE_HELPERS;
     }
 
     static byte[] emit(WriterCodegen.Plan plan) {
-        return BeanReaderGenerator.withinSizeLimit(buildClass(plan.className(), plan.props(),
+        return BeanReaderGenerator.emitIn(plan.className(), plan.staticForm(),
+                () -> BeanReaderGenerator.withinSizeLimit(buildClass(plan.className(), plan.props(),
                 plan.stockName(), plan.nameName(), plan.childName(), plan.selfName(),
-                plan.handleName(), plan.views(), plan.includeByDefault(), plan.nativePolyWrites()));
+                plan.handleName(), plan.views(), plan.includeByDefault(), plan.nativePolyWrites())));
     }
 
     // HotSpot C2 measure. The nops make each write helper larger than
@@ -141,14 +150,20 @@ final class BeanWriterGenerator
             String[] handleName, ViewStrategy views, boolean includeByDefault,
             boolean nativePolyWrites) {
         ClassDesc thisClass = ClassDesc.of(className);
+        BeanReaderGenerator.StaticTarget target = BeanReaderGenerator.staticTarget();
         return BeanReaderGenerator.CLASS_FILE.build(thisClass, clb -> {
             clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
             clb.withSuperclass(CD_WRITER_BASE);
-            clb.withMethod(ConstantDescs.INIT_NAME, MTD_CTOR, ClassFile.ACC_PUBLIC,
-                    mb -> mb.with(BeanReaderGenerator.params("fallback", "layout"))
-                            .withCode(cob -> cob.aload(0).aload(1).aload(2)
-                                    .invokespecial(CD_WRITER_BASE, ConstantDescs.INIT_NAME, MTD_CTOR)
-                                    .return_()));
+            if (target == null) {
+                clb.withMethod(ConstantDescs.INIT_NAME, MTD_CTOR, ClassFile.ACC_PUBLIC,
+                        mb -> mb.with(BeanReaderGenerator.params("fallback", "layout"))
+                                .withCode(cob -> cob.aload(0).aload(1).aload(2)
+                                        .invokespecial(CD_WRITER_BASE, ConstantDescs.INIT_NAME, MTD_CTOR)
+                                        .return_()));
+            } else {
+                BeanReaderGenerator.emitStaticConstructor(clb, target, CD_WRITER_BASE, MTD_CTOR,
+                        "writerSource", "layout");
+            }
             clb.withMethod("serialize", MTD_SERIALIZE, ClassFile.ACC_PUBLIC,
                     mb -> mb.with(BeanReaderGenerator.params("value", "g", "ctxt"))
                             .withCode(cob -> buildSerialize(cob, props,
@@ -413,7 +428,7 @@ final class BeanWriterGenerator
             Label next = null;
             if (views == ViewStrategy.MASK) {
                 hidden = cob.newLabel();
-                next = hasDeclaredViews(prop) ? cob.newLabel() : hidden;
+                next = hasDeclaredViews(i, prop) ? cob.newLabel() : hidden;
                 IndexMaskCode.ifClear(cob, maskSlot, i, hidden);
             }
             switch (prop.kind()) {
@@ -431,7 +446,7 @@ final class BeanWriterGenerator
                     ldcData(cob, nameName[i], CD_SERIALIZABLE_STRING);
                     emitLoad(cob, handleName[i], ConstantDescs.CD_Object);
                     cob.checkcast(ConstantDescs.CD_String);
-                    cob.invokestatic(CD_WRITE_HELPERS, "$str", MTD_HELP_STRING);
+                    cob.invokestatic(helpers(), "$str", MTD_HELP_STRING);
                 }
                 case CHILD -> {
                     // A value that is the bean itself goes to the stock
@@ -447,15 +462,18 @@ final class BeanWriterGenerator
                     cob.aload(refSlot).aload(1).if_acmpeq(self);
                     cob.aload(gen);
                     ldcData(cob, nameName[i], CD_SERIALIZABLE_STRING);
-                    cob.invokestatic(CD_WRITE_HELPERS, "$name", MTD_HELP_NAME);
-                    ldcData(cob, childName[i], CD_WRITER_BASE);
+                    cob.invokestatic(helpers(), "$name", MTD_HELP_NAME);
+                    // STATIC: the child is any bean serializer (BBWriterFactory)
+                    ClassDesc child = (BeanReaderGenerator.staticTarget() == null)
+                            ? CD_WRITER_BASE : CD_BEAN_SER_BASE;
+                    ldcData(cob, childName[i], child);
                     cob.aload(refSlot).aload(gen).aload(ctxt);
-                    cob.invokevirtual(CD_WRITER_BASE, "serialize", MTD_SERIALIZE);
+                    cob.invokevirtual(child, "serialize", MTD_SERIALIZE);
                     cob.goto_(done);
                     cob.labelBinding(isNull);
                     cob.aload(gen);
                     ldcData(cob, nameName[i], CD_SERIALIZABLE_STRING);
-                    cob.invokestatic(CD_WRITE_HELPERS, "$name", MTD_HELP_NAME);
+                    cob.invokestatic(helpers(), "$name", MTD_HELP_NAME);
                     cob.aload(gen).invokevirtual(CD_JSON_GENERATOR, "writeNull", MTD_WRITE_NULL).pop();
                     cob.goto_(done);
                     cob.labelBinding(self);
@@ -491,9 +509,11 @@ final class BeanWriterGenerator
         }
     }
 
-    private static boolean hasDeclaredViews(GenWProp prop) {
-        return prop.stock() instanceof BeanPropertyWriter bpw
-                && bpw.getViews() != null && bpw.getViews().length > 0;
+    private static boolean hasDeclaredViews(int i, GenWProp prop) {
+        // STATIC: the decision of the plan key (getViews() may be user code)
+        BeanReaderGenerator.StaticTarget target = BeanReaderGenerator.staticTarget();
+        return (target != null) ? target.form().viewed().contains(i)
+                : WriterCodegen.hasDeclaredViews(prop);
     }
 
     // Overrides GeneratedWriterBase._computeViewMask: bit i set when property
@@ -529,12 +549,27 @@ final class BeanWriterGenerator
         cob.aload(gen);
         ldcData(cob, nameEntry, CD_SERIALIZABLE_STRING);
         emitLoad(cob, handleEntry, erasedDesc);
-        cob.invokestatic(CD_WRITE_HELPERS, helper, helperType);
+        cob.invokestatic(helpers(), helper, helperType);
     }
 
     // Loads the property value from the bean (parameter 1) through the
-    // constant (Object)eV handle.
+    // constant (Object)eV handle. STATIC: the access on the bean cast to its
+    // class, inside the property region as the handle's cast is; a reference
+    // result is erased as from the handle (BeanReaderGenerator.eraseReference).
     private static void emitLoad(CodeBuilder cob, String handleEntry, ClassDesc erasedDesc) {
+        BeanReaderGenerator.StaticTarget target = BeanReaderGenerator.staticTarget();
+        if (target != null) {
+            StaticLinkage.Link link = target.form().links().get(handleEntry);
+            cob.aload(1);
+            BeanReaderGenerator.castAsHandle(cob, link.owner());
+            BeanReaderGenerator.emitAccess(cob, link);
+            ClassDesc loaded = (link.op() == StaticLinkage.Link.Op.GET_FIELD)
+                    ? link.fieldType() : link.methodType().returnType();
+            if (!loaded.equals(ConstantDescs.CD_String)) {
+                BeanReaderGenerator.eraseReference(cob, loaded);
+            }
+            return;
+        }
         ldcData(cob, handleEntry, ConstantDescs.CD_MethodHandle);
         cob.aload(1);
         cob.invokevirtual(ConstantDescs.CD_MethodHandle, "invokeExact",

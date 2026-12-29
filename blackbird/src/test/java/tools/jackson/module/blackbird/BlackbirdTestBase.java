@@ -23,6 +23,7 @@ import tools.jackson.databind.module.SimpleModule;
 import tools.jackson.databind.ser.ValueSerializerModifier;
 
 import tools.jackson.module.blackbird.testutil.NoCheckSubTypeValidator;
+import tools.jackson.module.blackbird.testutil.StaticCodecsTestMode;
 import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
 import tools.jackson.module.blackbird.internal.GeneratedBuilderBase;
 import tools.jackson.module.blackbird.internal.GeneratedReaderBase;
@@ -242,7 +243,8 @@ public abstract class BlackbirdTestBase
     protected static JsonMapper.Builder mapperBuilder() {
         return JsonMapper.builder()
                 .polymorphicTypeValidator(new NoCheckSubTypeValidator())
-                .addModule(new BlackbirdModule());
+                // HIDDEN, or STATIC codecs in the STATIC test execution
+                .addModule(StaticCodecsTestMode.module());
     }
 
     protected static JsonMapper newVanillaJSONMapper() {
@@ -258,7 +260,7 @@ public abstract class BlackbirdTestBase
      */
     protected static JsonMapper.Builder capturingMapperBuilder(
             Map<Class<?>, ValueDeserializer<?>> desers, Map<Class<?>, ValueSerializer<?>> sers) {
-        return capturingMapperBuilder(new BlackbirdModule(), desers, sers);
+        return capturingMapperBuilder(StaticCodecsTestMode.module(), desers, sers);
     }
 
     /** As {@link #capturingMapperBuilder(Map, Map)}, with the given Blackbird module. */

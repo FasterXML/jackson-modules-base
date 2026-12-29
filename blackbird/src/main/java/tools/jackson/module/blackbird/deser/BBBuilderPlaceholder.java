@@ -8,6 +8,7 @@ import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.deser.bean.BeanDeserializerBase;
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
+import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 
 /**
@@ -20,6 +21,9 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
 {
     private final boolean _declaresViews;
 
+    // StaticCodecs.Hidden (codecs generated at run time) or the source of STATIC codecs
+    private final StaticCodecs _staticCodecs;
+
     private volatile ValueDeserializer<Object> _codec;
 
     // Set once resolution generated no codec
@@ -29,9 +33,10 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
     // contextualized state, made on first demoted contextualization
     private volatile BeanDeserializerBase _stock;
 
-    BBBuilderPlaceholder(BuilderBasedDeserializer src, boolean declaresViews) {
+    BBBuilderPlaceholder(BuilderBasedDeserializer src, boolean declaresViews, StaticCodecs staticCodecs) {
         super(src);
         _declaresViews = declaresViews;
+        _staticCodecs = staticCodecs;
     }
 
     @Override
@@ -50,7 +55,7 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
                     (_delegateDeserializer != null) || (_arrayDelegateDeserializer != null),
                     _externalTypeIdHandler != null, _unwrappedPropertyHandler != null,
                     _serializationShape == JsonFormat.Shape.ARRAY, _buildMethod),
-                    ctxt, _declaresViews);
+                    ctxt, _declaresViews, _staticCodecs);
         }
         _codec = codec;
         _demoted = (codec == null);

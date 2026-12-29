@@ -31,14 +31,18 @@ import tools.jackson.databind.deser.std.StdValueInstantiator;
 import tools.jackson.databind.introspect.AnnotatedConstructor;
 import tools.jackson.databind.introspect.AnnotatedField;
 import tools.jackson.databind.introspect.AnnotatedMethod;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
+import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
 import tools.jackson.module.blackbird.codegen.MemberHandles;
-import tools.jackson.module.blackbird.codegen.ReaderCodegen;
 import tools.jackson.module.blackbird.codegen.ReaderCodegen.Construction;
 import tools.jackson.module.blackbird.codegen.ReaderCodegen.GenProp;
 import tools.jackson.module.blackbird.codegen.ReaderCodegen.Kind;
+import tools.jackson.module.blackbird.codegen.ReaderCodegen.Mode;
 import tools.jackson.module.blackbird.codegen.ReaderCodegen.ViewStrategy;
+import tools.jackson.module.blackbird.codegen.StaticLinkage;
+import tools.jackson.module.blackbird.codegen.StaticLinkage.Link;
 import tools.jackson.module.blackbird.internal.GeneratedBuilderBase;
 import tools.jackson.module.blackbird.internal.GeneratedReaderBase;
 import tools.jackson.module.blackbird.internal.IndexMasks;
@@ -51,10 +55,12 @@ import tools.jackson.module.blackbird.internal.IndexMasks;
  * codec (a STOCK arm). Every decision stock databind has already made - which
  * names are ignored or included, how names match (aliases, case
  * insensitivity), which creator builds the bean - is read from the resolved
- * stock deserializer, not computed again. Member access goes through
- * {@link MemberHandles}, which reaches exactly what stock databind can
- * invoke, so accessibility never gates a bean the stock path handles - an
- * access failure demotes to stock, which fails the same way.
+ * stock deserializer, not computed again. In a codec generated at run time,
+ * member access goes through {@link MemberHandles}, which reaches exactly what
+ * stock databind can invoke, so accessibility never gates a bean the stock
+ * path handles - an access failure demotes to stock, which fails the same way.
+ * A STATIC codec links public members only (StaticLinkage): another member is
+ * a STOCK arm, and a record or builder it cannot construct gets no codec.
  */
 final class BBReaderFactory
 {
@@ -89,11 +95,11 @@ final class BBReaderFactory
     private static final boolean FAIL_ON_STACK_OVERFLOW = CodegenFallbacks.FAIL_ON_ERROR;
 
     static ValueDeserializer<Object> tryGenerate(Source stock, DeserializationContext ctxt,
-            boolean declaresViews) {
+            boolean declaresViews, StaticCodecs staticCodecs) {
         BeanDeserializerBase delegate = stock.deser();
         ValueDeserializer<Object> codec;
         try {
-            codec = generate(stock, ctxt, declaresViews);
+            codec = generate(stock, ctxt, declaresViews, staticCodecs);
         } catch (StackOverflowError e) {
             // Generation ran out of stack deep in a recursive resolution: not
             // a generator bug, and the stock path, which needs no generation,
@@ -114,6 +120,7 @@ final class BBReaderFactory
                 CodegenDebug.log(() -> "reader tryGenerate " + delegate.handledType().getName() + " threw:");
                 t.printStackTrace();
             }
+            staticCodecs.failed(delegate.handledType(), Direction.DESERIALIZER, t);
             CodegenFallbacks.generationFailure(delegate.handledType(), t);
             return null;
         }
@@ -130,7 +137,7 @@ final class BBReaderFactory
     }
 
     private static ValueDeserializer<Object> generate(Source stock, DeserializationContext ctxt,
-            boolean declaresViews)
+            boolean declaresViews, StaticCodecs staticCodecs)
             throws ReflectiveOperationException {
         BeanDeserializerBase delegate = stock.deser();
         // Deliberately no delegate.hasViews() gate: 3.x disables
@@ -152,10 +159,10 @@ final class BBReaderFactory
             return gate("abstract");
         }
         if (stock.buildMethod() != null) {
-            return generateBuilder(delegate, ctxt, beanClass, stock, declaresViews);
+            return generateBuilder(delegate, ctxt, beanClass, stock, declaresViews, staticCodecs);
         }
         if (beanClass.isRecord()) {
-            return generateRecord(delegate, ctxt, beanClass, stock, declaresViews);
+            return generateRecord(delegate, ctxt, beanClass, stock, declaresViews, staticCodecs);
         }
         // Stock builds the bean with the default creator and runs the
         // property loop only without "non-standard creation": a delegating
@@ -176,15 +183,25 @@ final class BBReaderFactory
         if (delegate.getValueInstantiator().getClass() == StdValueInstantiator.class
                 && delegate.getValueInstantiator().getDefaultCreator()
                         instanceof AnnotatedConstructor ac) {
-            try {
-                construction = Construction.constructor(
-                        MemberHandles.defaultConstructor(ac.getAnnotated()));
-            } catch (IllegalAccessException e) {
-                CodegenDebug.log("reader demote: ctor access, instantiator mode");
+            if (staticCodecs.linksStatically()) {
+                // STATIC: new + invokespecial, when linkable.
+                Link ctor = StaticLinkage.constructor(ac.getAnnotated(), beanClass);
+                if (ctor != null) {
+                    construction = new Construction(Mode.CONSTRUCTOR, null, null, ctor);
+                } else {
+                    CodegenDebug.log("reader demote: ctor not linkable, instantiator mode");
+                }
+            } else {
+                try {
+                    construction = Construction.constructor(
+                            MemberHandles.defaultConstructor(ac.getAnnotated()));
+                } catch (IllegalAccessException e) {
+                    CodegenDebug.log("reader demote: ctor access, instantiator mode");
+                }
             }
         }
         return generateWithStockMatcher(delegate, ctxt, beanClass, stock, construction,
-                declaresViews, null);
+                declaresViews, null, staticCodecs);
     }
 
     // Builder-based beans: the stock ValueInstantiator creates the builder,
@@ -193,7 +210,7 @@ final class BBReaderFactory
     // value.
     private static ValueDeserializer<Object> generateBuilder(BeanDeserializerBase delegate,
             DeserializationContext ctxt, Class<?> builderClass, Source stock,
-            boolean declaresViews)
+            boolean declaresViews, StaticCodecs staticCodecs)
             throws ReflectiveOperationException {
         if (stock.nonStandardCreation()) {
             return gate("builder with non-standard creation");
@@ -202,10 +219,22 @@ final class BBReaderFactory
         if (build == null) {
             return gate("builder without build method");
         }
-        // The builder class itself may be private: the codec never names it
-        // (the instantiator creates it, and the handles are erased).
+        // At run time the builder class itself may be private: the codec never
+        // names it (the instantiator creates it, and the handles are erased).
+        // A STATIC codec links the build method, which must be public.
         if (build.getParameterCount() != 0) {
             return gate("builder shape");
+        }
+        if (staticCodecs.linksStatically()) {
+            // STATIC: a direct call, or HIDDEN's gate on an access failure.
+            // databind builds no builder for a primitive value type (no boxing).
+            Link buildLink = StaticLinkage.getter(build, builderClass);
+            if (buildLink == null || build.getReturnType().isPrimitive()) {
+                return gate("build method access");
+            }
+            return generateWithStockMatcher(delegate, ctxt, builderClass, stock,
+                    new Construction(Mode.BUILDER, null, delegate.getValueInstantiator(),
+                            buildLink), declaresViews, builderClass, staticCodecs);
         }
         MethodHandle buildMH;
         try {
@@ -215,7 +244,7 @@ final class BBReaderFactory
         }
         return generateWithStockMatcher(delegate, ctxt, builderClass, stock,
                 Construction.builder(delegate.getValueInstantiator(), buildMH), declaresViews,
-                builderClass);
+                builderClass, staticCodecs);
     }
 
     // POJO and builder codecs reuse the stock name matcher: the bean
@@ -226,7 +255,7 @@ final class BBReaderFactory
     private static ValueDeserializer<Object> generateWithStockMatcher(
             BeanDeserializerBase delegate, DeserializationContext ctxt, Class<?> beanClass,
             Source stock, Construction construction,
-            boolean declaresViews, Class<?> builderClass)
+            boolean declaresViews, Class<?> builderClass, StaticCodecs staticCodecs)
             throws ReflectiveOperationException {
         BeanPropertyMap beanProps = stock.beanProperties();
         beanProps.initMatcher(ctxt.tokenStreamFactory());
@@ -241,14 +270,15 @@ final class BBReaderFactory
             if (prop.getMetadata().getMergeInfo() != null) {
                 return gate("merge prop " + prop.getName());
             }
-            props.add(builderClass == null ? classify(prop)
+            props.add(staticCodecs.linksStatically() ? classifyStatic(prop, beanClass, builderClass)
+                    : builderClass == null ? classify(prop)
                     : classifyBuilder(prop, builderClass));
         }
         int[] matchArms = matchArms(byIndex, primaries);
         if (matchArms == null) {
             return gate("matcher layout");
         }
-        return ReaderCodegen.generate(beanClass, props, beanProps.getNameMatcher(), matchArms,
+        return staticCodecs.reader(beanClass, props, beanProps.getNameMatcher(), matchArms,
                 delegate, beanProps, construction, stock.injectables(),
                 viewStrategy(ctxt, delegate, props, declaresViews), null);
     }
@@ -301,7 +331,7 @@ final class BBReaderFactory
     // fits the component's type.
     private static ValueDeserializer<Object> generateRecord(BeanDeserializerBase delegate,
             DeserializationContext ctxt, Class<?> beanClass, Source stock,
-            boolean declaresViews)
+            boolean declaresViews, StaticCodecs staticCodecs)
             throws ReflectiveOperationException {
         PropertyBasedCreator creator = stock.creator();
         // Stock prefers a delegating creator to the property-based one, and
@@ -366,14 +396,23 @@ final class BBReaderFactory
                 return gate("record component " + i);
             }
         }
-        MethodHandle recordCtor;
-        try {
-            recordCtor = MemberHandles.constructor(ctor.getAnnotated());
-        } catch (IllegalAccessException e) {
-            // The lookup cannot reach the canonical constructor, so databind
-            // could not open it either: demote, stock fails the same way at
-            // first use.
-            return gate("record ctor access");
+        MethodHandle recordCtor = null;
+        Link recordLink = null;
+        if (staticCodecs.linksStatically()) {
+            // STATIC: new + invokespecial, or HIDDEN's gate on an access failure.
+            recordLink = StaticLinkage.constructor(ctor.getAnnotated(), beanClass);
+            if (recordLink == null) {
+                return gate("record ctor access");
+            }
+        } else {
+            try {
+                recordCtor = MemberHandles.constructor(ctor.getAnnotated());
+            } catch (IllegalAccessException e) {
+                // The lookup cannot reach the canonical constructor, so databind
+                // could not open it either: demote, stock fails the same way at
+                // first use.
+                return gate("record ctor access");
+            }
         }
         List<GenProp> props = new ArrayList<>(comps.length);
         String[] localNames = new String[comps.length];
@@ -386,7 +425,9 @@ final class BBReaderFactory
             ValueDeserializer<?> child = null;
             if (prop.getValueTypeDeserializer() != null) {
                 kind = Kind.STOCK;
-            } else if (isCodec(valueDeser)) {
+            } else if (staticCodecs.linksStatically()
+                    ? valueDeser instanceof BeanDeserializerBase && !compType.isPrimitive()
+                    : isCodec(valueDeser)) {
                 kind = Kind.CHILD;
                 child = valueDeser;
             } else {
@@ -394,11 +435,14 @@ final class BBReaderFactory
                 // through the String arm into the component's erased local.
                 kind = scalarKind(prop.getType().getRawClass());
                 if (kind == null || valueDeser == null
-                        || valueDeser.getClass() != STOCK_SCALAR_DESERS.get(kind)) {
+                        || valueDeser.getClass() != STOCK_SCALAR_DESERS.get(kind)
+                        || (staticCodecs.linksStatically() && !deserializerFits(valueDeser,
+                                prop.getType().getRawClass()))) {
                     kind = Kind.STOCK;
                 }
             }
-            props.add(new GenProp(prop.getName(), kind, prop, compType, child, null));
+            props.add(new GenProp(prop.getName(), kind, prop, compType, child, null, null,
+                    prop.isRequired()));
         }
         // The stock fallback paths of the codec read non-creator names
         // through the bean property matcher, which createContextual would
@@ -406,8 +450,10 @@ final class BBReaderFactory
         BeanPropertyMap beanProps = stock.beanProperties();
         beanProps.initMatcher(ctxt.tokenStreamFactory());
         RecordNames names = recordNames(ctxt, creator, beanProps, props);
-        return ReaderCodegen.generate(beanClass, props, names.matcher(), names.matchArms(),
-                delegate, beanProps, Construction.record(recordCtor), false,
+        return staticCodecs.reader(beanClass, props, names.matcher(), names.matchArms(),
+                delegate, beanProps, (recordLink != null)
+                        ? new Construction(Mode.RECORD, null, null, recordLink)
+                        : Construction.record(recordCtor), false,
                 viewStrategy(ctxt, delegate, props, declaresViews), localNames);
     }
 
@@ -494,18 +540,48 @@ final class BBReaderFactory
         return withValueKind(prop, raw, handle);
     }
 
+    // classify and classifyBuilder (builderClass not null) for STATIC linkage:
+    // the store must be linkable (StaticLinkage) instead of unreflectable. As
+    // in HIDDEN, an unusable setter does not fall back to the field.
+    private static GenProp classifyStatic(SettableBeanProperty prop, Class<?> beanClass,
+            Class<?> builderClass) {
+        if (prop.getClass() != MethodProperty.class || prop.getValueTypeDeserializer() != null) {
+            return stock(prop);
+        }
+        Class<?> raw = prop.getType().getRawClass();
+        Method setter = setterOf(prop, raw);
+        Field field = (setter == null && builderClass == null) ? fieldOf(prop, raw) : null;
+        Link link = (setter != null) ? StaticLinkage.setter(setter, beanClass)
+                : (field != null) ? StaticLinkage.fieldPut(field, beanClass) : null;
+        if (link == null || (builderClass != null && setter.getReturnType() != void.class
+                && setter.getReturnType() != builderClass)) {
+            return stock(prop);
+        }
+        return withValueKind(prop, raw, null, link);
+    }
+
     private static GenProp withValueKind(SettableBeanProperty prop, Class<?> raw,
             MethodHandle handle) {
+        return withValueKind(prop, raw, handle, null);
+    }
+
+    private static GenProp withValueKind(SettableBeanProperty prop, Class<?> raw,
+            MethodHandle handle, Link link) {
         ValueDeserializer<?> valueDeser = prop.getValueDeserializer();
-        if (isCodec(valueDeser)) {
-            return new GenProp(prop.getName(), Kind.CHILD, prop, raw, valueDeser, handle);
+        // STATIC (a link is carried): any bean deserializer, not only a codec,
+        // as whether the child's codec exists yet depends on resolution order
+        // and the class must not; the arm calls the property's deserializer.
+        if ((link != null) ? valueDeser instanceof BeanDeserializerBase && !raw.isPrimitive()
+                : isCodec(valueDeser)) {
+            return new GenProp(prop.getName(), Kind.CHILD, prop, raw, valueDeser, handle, link);
         }
         Kind kind = scalarKind(raw);
         if (kind == null || valueDeser == null
-                || valueDeser.getClass() != STOCK_SCALAR_DESERS.get(kind)) {
+                || valueDeser.getClass() != STOCK_SCALAR_DESERS.get(kind)
+                || (link != null && !deserializerFits(valueDeser, raw))) {
             return stock(prop);
         }
-        return new GenProp(prop.getName(), kind, prop, raw, null, handle);
+        return new GenProp(prop.getName(), kind, prop, raw, null, handle, link);
     }
 
     // The property's store as an erased (Object, eV)void handle: a setter
@@ -559,6 +635,13 @@ final class BBReaderFactory
 
     private static boolean isCodec(ValueDeserializer<?> deser) {
         return (deser instanceof GeneratedReaderBase) || (deser instanceof GeneratedBuilderBase);
+    }
+
+    // STATIC only: the stock scalar deserializer must also be the instance for
+    // the member's own type (the Integer, Long and Boolean deserializers each
+    // have one for the primitive and one for the wrapper).
+    private static boolean deserializerFits(ValueDeserializer<?> deser, Class<?> raw) {
+        return deser.handledType() == raw;
     }
 
     private static Kind scalarKind(Class<?> raw) {

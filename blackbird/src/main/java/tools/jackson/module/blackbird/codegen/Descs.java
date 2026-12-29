@@ -27,6 +27,12 @@ final class Descs
     private Descs() {}
 
     static ClassDesc of(Class<?> cls) {
+        // Another loader can resolve such a name to another class: the lookup
+        // of a prebaked codec checks the classes in StaticCodecs.NAMED.
+        if (!cls.isPrimitive() && !cls.getName().startsWith("java.")
+                && !StaticCodecs.NAMED.contains(cls)) {
+            throw new IllegalStateException(cls + " is not in StaticCodecs.NAMED");
+        }
         return cls.describeConstable().orElseThrow();
     }
 
