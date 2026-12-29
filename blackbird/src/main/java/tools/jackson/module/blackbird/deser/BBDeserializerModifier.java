@@ -87,7 +87,8 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
         boolean declaresViews = config.getAnnotationIntrospector()
                 .findViews(config, beanDesc.getClassInfo()) != null;
         for (BeanPropertyDefinition def : beanDesc.findProperties()) {
-            if (def.findViews() != null) {
+            // No member is left of a read-only field, and findViews() needs one.
+            if (def.getPrimaryMember() != null && def.findViews() != null) {
                 declaresViews = true;
             }
             if (def.getPrimaryMember() != null

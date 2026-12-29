@@ -188,4 +188,22 @@ public class BBCodecFieldTest extends BlackbirdTestBase
         m.readValue(a2q("{'name':'a'}"), FieldBean.class);
         assertTrue(hasGeneratedCodec(seen.get(FieldBean.class)));
     }
+
+    public static class ReadOnlyFieldBean {
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        public String id = "initial";
+        public int count;
+    }
+
+    // A read-only field has no member left for deserialization.
+    @Test
+    public void testReadOnlyFieldEngagesCodec() throws Exception {
+        ObjectMapper m = newObjectMapper();
+        assertGeneratedReader(m, ReadOnlyFieldBean.class);
+        String json = a2q("{'id':'x','count':3}");
+        ReadOnlyFieldBean bean = m.readValue(json, ReadOnlyFieldBean.class);
+        ReadOnlyFieldBean stock = newVanillaJSONMapper().readValue(json, ReadOnlyFieldBean.class);
+        assertEquals(stock.id, bean.id);
+        assertEquals(3, bean.count);
+    }
 }
