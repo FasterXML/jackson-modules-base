@@ -453,6 +453,35 @@ public class CreatorsDiffTest extends DifferentialTestBase
         assertGeneratedReader(m.blackbird(), Viewed.class);
     }
 
+    public record IgnoredInView(@JsonView(Object.class) int a,
+            @JsonIgnore @JsonView(Outer.class) int b) { }
+
+    // Stock keeps the ignored component as a property, and asks the view first.
+    @Test
+    public void ignoredComponentHiddenByAView() {
+        for (boolean failOnView : new boolean[] { false, true }) {
+            for (boolean failOnIgnored : new boolean[] { false, true }) {
+                Mappers m = mappers(b -> b
+                        .configure(DeserializationFeature.FAIL_ON_UNEXPECTED_VIEW_PROPERTIES, failOnView)
+                        .configure(DeserializationFeature.FAIL_ON_IGNORED_PROPERTIES, failOnIgnored));
+                for (Class<?> view : List.of(Outer.class, Object.class)) {
+                    assertEquals(readInView(m.stock(), view), readInView(m.blackbird(), view),
+                            view + " " + failOnView + " " + failOnIgnored);
+                }
+                assertGeneratedReader(m.blackbird(), IgnoredInView.class);
+            }
+        }
+    }
+
+    private static String readInView(ObjectMapper mapper, Class<?> view) {
+        try {
+            return mapper.readerFor(IgnoredInView.class).withView(view)
+                    .readValue("{\"a\":1,\"b\":2}").toString();
+        } catch (MismatchedInputException e) {
+            return e.getClass() + e.getOriginalMessage() + e.getPathReference();
+        }
+    }
+
     @JsonIdentityInfo(generator = ObjectIdGenerators.PropertyGenerator.class, property = "id")
     public static class Node {
         public int id;

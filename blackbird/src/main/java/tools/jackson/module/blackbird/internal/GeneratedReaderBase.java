@@ -167,7 +167,8 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
      */
 
     // A name no component takes: the order of the stock property-based
-    // loop. Ignored names go through ignored-property handling at once;
+    // loop. An ignored component of a record is still a bean property, so a
+    // view can hide it. Ignored names go through ignored-property handling at once;
     // other names are skipped when stock would skip them, and otherwise
     // buffered, to be reported against the bean once it exists (see
     // _creatorFinish). Returns the buffer, created on first use.
@@ -175,6 +176,14 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
             Object buffered) {
         String name = p.currentName();
         p.nextToken();
+        Class<?> activeView = _needViewProcesing ? ctxt.getActiveView() : null;
+        if (activeView != null) {
+            int ix = _propNameMatcher.matchName(name);
+            if (ix >= 0 && !_propsByIndex[ix].visibleInView(activeView)) {
+                handleUnexpectedView(p, ctxt, _propsByIndex[ix], activeView);
+                return buffered;
+            }
+        }
         if (_isIgnoredName(name)) {
             handleIgnoredProperty(p, ctxt, handledType(), name);
             return buffered;

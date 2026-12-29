@@ -77,7 +77,6 @@ Each Blackbird column has the stock score of its own run.
 | PojoBenchmark.beanArraySer | 4.73 ± 0.07 | 4.76 ± 0.12 | 4.53 ± 0.14 | 5.54 ± 0.14 |
 | PojoBenchmark.classicBeanDeser | 2.45 ± 0.11 | 2.61 ± 0.08 | 2.48 ± 0.07 | 3.31 ± 0.03 |
 | PojoBenchmark.classicBeanSer | 4.09 ± 0.13 | 4.65 ± 0.08 | 4.18 ± 0.08 | 6.65 ± 0.17 |
-| PojoBenchmark.constructorArrayDeser | 1.87 ± 0.04 | 2.35 ± 0.05 | 1.87 ± 0.03 | 1.90 ± 0.04 |
 | PojoBenchmark.mediaItemDeser | 738 ± 6 | 718 ± 11 | 736 ± 18 | 894 ± 16 |
 | PojoBenchmark.mediaItemSer | 1201 ± 29 | 1217 ± 24 | 1176 ± 26 | 1402 ± 51 |
 | RecordBenchmark.recordDeser | 598 ± 9 | 837 ± 34 | 600 ± 11 | 1391 ± 15 |
@@ -91,8 +90,5 @@ Each Blackbird column has the stock score of its own run.
 run stock 416 ± 11 and classic 911 ± 8, new run stock 415 ± 6 and new
 925 ± 10.
 
-The new engine does not generate a reader for `BeanWithPropertyConstructor`
-(property-based creator), so `constructorArrayDeser` measures the stock
-deserializer in the new column. It also does not generate a reader for
-`Wide200`: the generated method would be larger than 7000 bytes, which
-HotSpot does not compile.
+The new engine does not generate a reader for `Wide200`: the generated method
+would be larger than 7000 bytes, which HotSpot does not compile.

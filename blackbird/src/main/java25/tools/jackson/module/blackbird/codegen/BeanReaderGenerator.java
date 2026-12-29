@@ -1307,7 +1307,7 @@ final class BeanReaderGenerator
         cob.localVariable(excSlot, "e", CD_THROWABLE, scopeStart, scopeEnd);
         cob.localVariable(unknownSlot, "unknown", CD_OBJECT, scopeStart, scopeEnd);
         cob.localVariable(beanSlot, "bean", CD_OBJECT, scopeStart, scopeEnd);
-        cob.localVariable(pendingSlot, "ctorFailure", CD_THROWABLE, scopeStart, scopeEnd);
+        cob.localVariable(pendingSlot, "failure", CD_THROWABLE, scopeStart, scopeEnd);
         cob.localVariable(referringsSlot, "referrings", CD_OBJECT, scopeStart, scopeEnd);
         if (inputNameSlot >= 0) {
             cob.localVariable(inputNameSlot, "inputName", ConstantDescs.CD_String,
