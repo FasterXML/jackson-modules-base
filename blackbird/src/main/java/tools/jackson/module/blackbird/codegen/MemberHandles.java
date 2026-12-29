@@ -4,6 +4,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
@@ -88,10 +89,12 @@ public final class MemberHandles
                 .asType(MethodType.methodType(Object.class));
     }
 
-    /** Constructor adapted to {@code (e1..en)Object}. */
-    public static MethodHandle constructor(Constructor<?> ctor) throws IllegalAccessException {
-        MethodHandle raw = LOOKUP.unreflectConstructor(ctor).asFixedArity();
-        Class<?>[] params = ctor.getParameterTypes();
+    /** Constructor or static factory method adapted to {@code (e1..en)Object}. */
+    public static MethodHandle creator(Executable creator) throws IllegalAccessException {
+        MethodHandle raw = ((creator instanceof Constructor<?> ctor)
+                ? LOOKUP.unreflectConstructor(ctor) : LOOKUP.unreflect((Method) creator))
+                .asFixedArity();
+        Class<?>[] params = creator.getParameterTypes();
         Class<?>[] erased = new Class<?>[params.length];
         for (int i = 0; i < params.length; i++) {
             erased[i] = erase(params[i]);

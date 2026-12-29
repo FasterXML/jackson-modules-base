@@ -17,9 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 // The value instantiator's default creator is not always the no-arg
 // constructor: a no-arg @JsonCreator factory takes its place, and databind
 // then constructs through the factory. Generated POJO codecs construct
-// through the stock instantiator in that case (and still engage); record
-// codecs construct through the canonical constructor only, so a record with
-// a factory creator stays on the stock path.
+// through the stock instantiator in that case (and still engage).
 public class BBCodecCreatorTest extends BlackbirdTestBase
 {
     public static class FactoryBean {

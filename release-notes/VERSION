@@ -36,6 +36,11 @@ Active maintainers:
   fails for a supported bean without a codec. Needs Java 25 at build and at run time.
  (contributed by @franz1981)
 
+(blackbird) Codecs for beans with a property-based `@JsonCreator` constructor or
+  factory method. For records too, case-insensitive names use
+  `MapperBuilder.propertyNameLocale()`, ignored names obey case-insensitivity, and an
+  absent-value provider that fails is not called again
+
 3.3.1 (13-Dec-2026)
 
 #378: (blackbird) Record codegen gated off for generic record components

@@ -59,13 +59,13 @@ public final class ReaderCodegen
 
     // One arm per property. handle stores the value into the bean:
     // (Object, eV)void in POJO mode, (Object, eV)Object in builder mode (the
-    // returned builder is kept), and null in record mode (values collect into
-    // locals) and for STOCK arms. type is the record component type in record
+    // returned builder is kept), and null in creator mode (values collect into
+    // locals) and for STOCK arms. type is the parameter type in creator
     // mode and the child value type for CHILD; child is the child's
     // deserializer for CHILD (a generated codec, GeneratedReaderBase or
     // GeneratedBuilderBase; in STATIC linkage, any bean deserializer).
-    // link: STATIC linkage's store, in place of handle. required: in record
-    // mode, the stock property's isRequired(), which the record emitter reads;
+    // link: STATIC linkage's store, in place of handle. required: in creator
+    // mode, the stock property's isRequired(), which the creator emitter reads;
     // false otherwise. reason: why the kind is STOCK; for a report only.
     public record GenProp(String name, Kind kind, SettableBeanProperty stock,
             Class<?> type, ValueDeserializer<?> child, MethodHandle handle, Link link,
@@ -93,14 +93,17 @@ public final class ReaderCodegen
         INSTANTIATOR,
         /** Builder created by the instantiator, finished by the build method. */
         BUILDER,
-        /** Record: typed locals, then the canonical constructor handle. */
-        RECORD
+        /**
+         * Property-based creator, such as the canonical constructor of a
+         * record: typed locals, then the constructor or factory method handle.
+         */
+        CREATOR
     }
 
     /**
      * The construction side of a codec: the handle is the no-arg constructor
      * ({@code ()Object}), the build method ({@code (Object)Object}) or the
-     * canonical constructor ({@code (e1..en)Object}); the instantiator
+     * creator ({@code (e1..en)Object}); the instantiator
      * creates the bean (INSTANTIATOR) or the builder (BUILDER). link: STATIC
      * linkage's member, in place of the handle.
      */
@@ -122,8 +125,8 @@ public final class ReaderCodegen
             return new Construction(Mode.BUILDER, build, inst);
         }
 
-        public static Construction record(MethodHandle ctor) {
-            return new Construction(Mode.RECORD, ctor, null);
+        public static Construction creator(MethodHandle ctor) {
+            return new Construction(Mode.CREATOR, ctor, null);
         }
     }
 
@@ -131,9 +134,9 @@ public final class ReaderCodegen
      * Everything the bytecode emitter needs. The String arrays hold the
      * class-data entry name per arm ({@code null} where an arm has no such
      * entry); matchArms gives the arm for each index of the name matcher (an
-     * arm can have several names, aliases, or none, an ignored record
-     * component); localNames are the record component names (record mode
-     * only), which name the component locals in the debug table.
+     * arm can have several names, aliases, or none, an ignored creator
+     * parameter); localNames (creator mode
+     * only) name the argument locals in the debug table.
      * inputNames tells whether a matched name can differ from the
      * property's own name (aliases, case-insensitive matching), which
      * error paths then need. staticForm: null for HIDDEN; for STATIC, the data
@@ -154,7 +157,7 @@ public final class ReaderCodegen
                 smallest = withStockValues();
                 forms.add(smallest);
             }
-            if (mode == Mode.RECORD) {
+            if (mode == Mode.CREATOR) {
                 forms.add(new Plan(className, smallest.props, stockName, childName,
                         smallest.handleName, mode, injectables, views, matchArms, localNames,
                         inputNames, staticForm, false));
@@ -204,10 +207,10 @@ public final class ReaderCodegen
         Mode mode = construction.mode();
         for (int i = 0; i < props.size(); i++) {
             GenProp gp = props.get(i);
-            // Outside record mode only STOCK arms go without a store; the
+            // Outside creator mode only STOCK arms go without a store; the
             // emitter relies on it, and a factory slip fails generation
             // (a test failure in strict mode) instead of quietly going stock.
-            if (mode != Mode.RECORD && gp.kind() != Kind.STOCK && gp.handle() == null) {
+            if (mode != Mode.CREATOR && gp.kind() != Kind.STOCK && gp.handle() == null) {
                 throw new IllegalStateException("no store handle for " + gp.kind()
                         + " property '" + gp.name() + "' of " + beanClass.getName());
             }
@@ -223,7 +226,7 @@ public final class ReaderCodegen
             }
         }
         switch (mode) {
-            case CONSTRUCTOR, RECORD -> classData.put("constructor", construction.handle());
+            case CONSTRUCTOR, CREATOR -> classData.put("constructor", construction.handle());
             case INSTANTIATOR -> classData.put("instantiator", construction.instantiator());
             case BUILDER -> {
                 classData.put("instantiator", construction.instantiator());
@@ -298,7 +301,7 @@ public final class ReaderCodegen
                 matcher);
         for (int i = 0; i < n; i++) {
             GenProp gp = props.get(i);
-            if (mode != Mode.RECORD && gp.kind() != Kind.STOCK && gp.link() == null) {
+            if (mode != Mode.CREATOR && gp.kind() != Kind.STOCK && gp.link() == null) {
                 throw new IllegalStateException("no store link for " + gp.kind()
                         + " property '" + gp.name() + "' of " + beanClass.getName());
             }
@@ -314,9 +317,9 @@ public final class ReaderCodegen
                 codecs.stockProperty(beanClass, Direction.DESERIALIZER, gp.name(), gp.reason());
             }
             arms.append('|').append(i).append(':').append(gp.kind());
-            if (mode == Mode.RECORD) {
+            if (mode == Mode.CREATOR) {
                 // A component that is not required gets its absent value in
-                // the codec (BeanReaderGenerator.buildRecordDeserialize).
+                // the codec (BeanReaderGenerator.buildCreatorDeserialize).
                 arms.append(':').append(gp.type().descriptorString())
                         .append(gp.required() ? ":required" : "");
             } else if (gp.link() != null) {
@@ -350,7 +353,7 @@ public final class ReaderCodegen
                 + "|injectables=" + injectables + "|views=" + views
                 + "|inputNames=" + inputNames
                 + "|matchArms=" + matchKey
-                + (mode == Mode.RECORD ? "|locals=" + Arrays.stream(localNames)
+                + (mode == Mode.CREATOR ? "|locals=" + Arrays.stream(localNames)
                         .map(StaticLinkage::framed).collect(Collectors.joining()) : "")
                 + "|arms=" + n + arms
                 + "|data=" + form.key();

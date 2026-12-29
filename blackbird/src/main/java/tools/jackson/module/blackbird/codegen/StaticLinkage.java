@@ -52,7 +52,7 @@ public final class StaticLinkage
             MethodTypeDesc methodType, ClassDesc fieldType, Member member)
     {
         /** INVOKE: invokevirtual, or invokeinterface on an interface owner. */
-        public enum Op { INVOKE, GET_FIELD, PUT_FIELD, NEW }
+        public enum Op { INVOKE, INVOKE_STATIC, GET_FIELD, PUT_FIELD, NEW }
 
         /** The canonical form for plan keys: everything the instruction encodes. */
         String key() {
@@ -144,18 +144,34 @@ public final class StaticLinkage
 
     /** A non-private constructor of the concrete owner itself; arguments are cast to its types. */
     public static Link constructor(Constructor<?> ctor, Class<?> owner) {
-        if (ctor.getDeclaringClass() != owner || Modifier.isPrivate(ctor.getModifiers())
-                || Modifier.isAbstract(owner.getModifiers()) || owner.isInterface()
-                || !canName(owner, owner) || !openToDatabind(ctor)) {
+        if (Modifier.isAbstract(owner.getModifiers()) || owner.isInterface()
+                || !creates(ctor, owner)) {
             return null;
-        }
-        for (Class<?> p : ctor.getParameterTypes()) {
-            if (!canName(p, owner)) {
-                return null;
-            }
         }
         return new Link(Link.Op.NEW, describe(owner), false, "<init>",
                 methodType(void.class, ctor), null, ctor);
+    }
+
+    /** A non-private static factory method of the owner itself; arguments are cast to its types. */
+    public static Link factory(Method factory, Class<?> owner) {
+        if (!Modifier.isStatic(factory.getModifiers()) || !creates(factory, owner)) {
+            return null;
+        }
+        return new Link(Link.Op.INVOKE_STATIC, describe(owner), owner.isInterface(),
+                factory.getName(), methodType(factory.getReturnType(), factory), null, factory);
+    }
+
+    private static boolean creates(Executable creator, Class<?> owner) {
+        if (creator.getDeclaringClass() != owner || Modifier.isPrivate(creator.getModifiers())
+                || !canName(owner, owner) || !openToDatabind(creator)) {
+            return false;
+        }
+        for (Class<?> p : creator.getParameterTypes()) {
+            if (!canName(p, owner)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

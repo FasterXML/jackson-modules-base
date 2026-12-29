@@ -14,7 +14,7 @@ import tools.jackson.databind.deser.bean.BeanDeserializer;
 import tools.jackson.databind.deser.bean.BeanPropertyMap;
 import tools.jackson.databind.deser.bean.PropertyValueBuffer;
 import tools.jackson.databind.deser.std.StdValueInstantiator;
-import tools.jackson.databind.util.IgnorePropertiesUtil;
+import tools.jackson.databind.introspect.AnnotatedMember;
 import tools.jackson.databind.util.NameTransformer;
 import tools.jackson.databind.util.TokenBuffer;
 
@@ -140,7 +140,7 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
     // Non-Jackson exceptions (like ones from a DeserializationProblemHandler) get
     // the property as their path; stock lets them through as they are. All routes
     // to unknown-property handling come here, including those of stock code the
-    // codec inherits, and buffered unknown properties of records.
+    // codec inherits, and buffered unknown properties of beans with a creator.
     @Override
     protected void handleUnknownProperty(JsonParser p, DeserializationContext ctxt,
             Object beanOrClass, String propName) {
@@ -162,20 +162,20 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
 
     /*
     /**********************************************************************
-    /* Record loop helpers
+    /* Creator loop helpers (a component is an argument of the creator)
     /**********************************************************************
      */
 
     // A name no component takes: the order of the stock property-based
     // loop. Ignored names go through ignored-property handling at once;
     // other names are skipped when stock would skip them, and otherwise
-    // buffered, to be reported against the record once it exists (see
-    // _recordFinish). Returns the buffer, created on first use.
-    protected final Object _recordUnknown(JsonParser p, DeserializationContext ctxt,
+    // buffered, to be reported against the bean once it exists (see
+    // _creatorFinish). Returns the buffer, created on first use.
+    protected final Object _creatorUnknown(JsonParser p, DeserializationContext ctxt,
             Object buffered) {
         String name = p.currentName();
         p.nextToken();
-        if (IgnorePropertiesUtil.shouldIgnore(name, _ignorableProps, _includableProps)) {
+        if (_isIgnoredName(name)) {
             handleIgnoredProperty(p, ctxt, handledType(), name);
             return buffered;
         }
@@ -192,54 +192,58 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
 
     // A component value that is a forward Object Id reference: what the
     // stock property-based loop does ([databind#3030]). The component gets
-    // null, and the reference resolves against the record once it exists
-    // (see _recordFinish). Returns the referrings, a list
+    // null, and the reference resolves against the bean once it exists
+    // (see _creatorFinish). Returns the referrings, a list
     // created on first use.
-    protected final Object _recordForwardRef(DeserializationContext ctxt,
+    protected final Object _creatorForwardRef(DeserializationContext ctxt,
             SettableBeanProperty prop, UnresolvedForwardReference ref, Object referrings) {
-        RecordReferring referring = new RecordReferring(ctxt, ref, prop);
+        CreatorReferring referring = new CreatorReferring(ctxt, ref, prop);
         ref.getRoid().appendReferring(referring);
         @SuppressWarnings("unchecked")
-        List<RecordReferring> list = (referrings == null) ? new ArrayList<>()
-                : (List<RecordReferring>) referrings;
+        List<CreatorReferring> list = (referrings == null) ? new ArrayList<>()
+                : (List<CreatorReferring>) referrings;
         list.add(referring);
         return list;
     }
 
     // After construction, with forward-reference referrings and/or buffered
     // unknown properties (either may be null): what stock
-    // _deserializeUsingPropertyBased does. For a built record the references
+    // _deserializeUsingPropertyBased does. For a built bean the references
     // resolve against it, then the unknown properties replay. For a null one
     // (a creator or problem handler returned null), as stock
     // _handleNullFromPropsBasedCreator, the unknown properties are handled
     // first, and a reference that resolved before construction is dropped
     // ([databind#6325]).
     @SuppressWarnings("unchecked")
-    protected final Object _recordFinish(DeserializationContext ctxt, Object bean,
+    protected final Object _creatorFinish(DeserializationContext ctxt, Object bean,
             Object referrings, Object buffered) {
         if (bean == null && buffered != null) {
             handleUnknownProperties(ctxt, null, (TokenBuffer) buffered);
         }
         if (referrings != null) {
-            for (RecordReferring referring : (List<RecordReferring>) referrings) {
+            for (CreatorReferring referring : (List<CreatorReferring>) referrings) {
                 referring.setBean(bean);
             }
         }
         if (bean == null || buffered == null) {
             return bean;
         }
+        // A factory method can return a subclass.
+        if (bean.getClass() != handledType()) {
+            return handlePolymorphic(null, ctxt, bean, (TokenBuffer) buffered);
+        }
         return handleUnknownProperties(ctxt, bean, (TokenBuffer) buffered);
     }
 
     // The stock BeanDeserializer.BeanReferring, which is not accessible; keep
     // in step with it (BBCodecStockChecksTest compares the two).
-    private static final class RecordReferring extends ReadableObjectId.Referring {
+    private static final class CreatorReferring extends ReadableObjectId.Referring {
         private final DeserializationContext _context;
         private final SettableBeanProperty _prop;
         private Object _bean;
         private Object _resolvedValue;
 
-        RecordReferring(DeserializationContext ctxt, UnresolvedForwardReference ref,
+        CreatorReferring(DeserializationContext ctxt, UnresolvedForwardReference ref,
                 SettableBeanProperty prop) {
             super(ref, prop.getType());
             _context = ctxt;
@@ -271,7 +275,7 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
         }
     }
 
-    // Record codecs call the canonical constructor directly only when every
+    // Creator codecs call the constructor or factory method directly only when every
     // component was supplied or has its absent value without the stock
     // creator (not required, FAIL_ON_MISSING_CREATOR_PROPERTIES off), every
     // primitive component received its exact wrapper (not null or another
@@ -279,22 +283,32 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
     // is off. Everything else ends here: values holds the components (boxed,
     // or the raw stock value, in creator-index order) and seen marks the ones
     // the document supplied or the generated code filled with their absent
-    // value. Without a constructor failure, the stock creator completes the
-    // arguments (absent values, required and FAIL_ON_MISSING /
-    // FAIL_ON_NULL_CREATOR_PROPERTIES checks) and constructs; a failure from
-    // the fast path goes where StdValueInstantiator sends it. Either way a
-    // failure ends in wrapInstantiationProblem, as in the stock loop.
-    protected final Object _recordBuild(JsonParser p, DeserializationContext ctxt, long seen,
-            Object[] values, Throwable ctorFailure) {
-        if (ctorFailure != null) {
+    // value. Without a failure, the stock creator completes the arguments
+    // (absent values, required and FAIL_ON_MISSING /
+    // FAIL_ON_NULL_CREATOR_PROPERTIES checks) and constructs. A failure with a
+    // component missing is that of the first missing one's absent value. Any
+    // other failure is the constructor's, and goes where StdValueInstantiator
+    // sends it. Either way a failure ends in wrapInstantiationProblem, as in
+    // the stock loop.
+    protected final Object _creatorBuild(JsonParser p, DeserializationContext ctxt, long seen,
+            Object[] values, Throwable failure) {
+        SettableBeanProperty[] props = _propertyBasedCreator.allPropertiesInOrder();
+        int firstAbsent = Long.numberOfTrailingZeros(~seen);
+        if (firstAbsent < props.length && failure != null) {
+            if (failure instanceof RawAbsentValue raw) {
+                values[firstAbsent] = raw._value;
+                seen |= 1L << firstAbsent;
+            } else {
+                return _absentValueProblem(ctxt, props[firstAbsent], failure);
+            }
+        } else if (failure != null) {
             try {
                 return ReaderSupport.creatorProblem((StdValueInstantiator) _valueInstantiator,
-                        ctxt, values, ctorFailure);
+                        ctxt, values, failure);
             } catch (Exception e) {
                 return wrapInstantiationProblem(ctxt, e);
             }
         }
-        SettableBeanProperty[] props = _propertyBasedCreator.allPropertiesInOrder();
         PropertyValueBuffer buffer = _propertyBasedCreator.startBuilding(p, ctxt, null, false);
         for (int i = 0; i < props.length; i++) {
             if (IndexMasks.isSet(seen, i)) {
@@ -305,6 +319,35 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
             return _propertyBasedCreator.build(ctxt, buffer);
         } catch (Exception e) {
             return wrapInstantiationProblem(ctxt, e);
+        }
+    }
+
+    // As stock PropertyValueBuffer._findMissing and the stock loop. The provider
+    // must not be asked again.
+    private Object _absentValueProblem(DeserializationContext ctxt, SettableBeanProperty prop,
+            Throwable failure) {
+        if (failure instanceof JacksonException e) {
+            AnnotatedMember member = prop.getMember();
+            if (member != null) {
+                e.prependPath(member.getDeclaringClass(), prop.getName());
+            }
+        }
+        return wrapInstantiationProblem(ctxt, failure);
+    }
+
+    // Thrown by a generated absent-value method: the value is not the exact
+    // wrapper of its primitive component.
+    protected static RuntimeException _rawAbsentValue(Object value) {
+        return new RawAbsentValue(value);
+    }
+
+    @SuppressWarnings("serial")
+    private static final class RawAbsentValue extends RuntimeException {
+        private final transient Object _value;
+
+        RawAbsentValue(Object value) {
+            super(null, null, false, false);
+            _value = value;
         }
     }
 

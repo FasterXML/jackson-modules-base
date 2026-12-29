@@ -254,8 +254,8 @@ ordinary class and must obey the access rules of Java:
 - On the module path, it reaches only classes of modules that the module of its
   bean reads. If the application uses the module path, run the generator with
   the beans in the same modules.
-- A record with an inaccessible constructor and a builder with an inaccessible
-  build method keep the stock deserializer.
+- A bean with an inaccessible property-based creator and a builder with an
+  inaccessible build method keep the stock deserializer.
 - A property that the bean inherits from a class of another class loader stays
   stock.
 - A hidden class gets no codec.
@@ -286,16 +286,16 @@ Deserialization (JSON to POJOs):
   calls. Non-public setters and constructors accelerate the same way public
   ones do. Non-final fields (any visibility) store through constant field
   handles. Final fields keep stock behavior.
-- Records with their canonical constructor: typed locals in
-  canonical-constructor order and a direct constructor call. When the
-  document leaves out a component, the generated code gets its absent value
-  (such as `Optional.empty()`) the way stock does and still calls the
-  constructor directly. A read that needs an argument check of the
-  stock creator (a missing required component,
+- Records, and POJOs with a property-based `@JsonCreator` constructor or static
+  factory method: typed locals in the order of the parameters and a direct call
+  of the creator. When the document leaves out an argument, the generated code
+  gets its absent value (such as `Optional.empty()`) the way stock does and
+  still calls the creator directly. A read that needs an argument check of the
+  stock creator (a missing required argument,
   `FAIL_ON_MISSING_CREATOR_PROPERTIES`, `FAIL_ON_NULL_CREATOR_PROPERTIES`)
   still goes through it. So does a read whose absent value throws or is not
-  the exact wrapper of a primitive component, and every read with a missing
-  component of a record too large for this code.
+  the exact wrapper of a primitive argument, and every read with a missing
+  argument of a creator too large for this code.
 - Builder-based beans (for example Immutables types): fluent setter calls
   through constant handles, and the build method called through a constant
   handle.
@@ -320,9 +320,10 @@ a primitive value, a property wrapper (managed and
 back references, or wrappers from a `ValueDeserializerModifier`), a
 non-default null serializer, an applied view, or value suppression. A bean
 keeps the stock deserializer or serializer when it has Object Ids, a
-delegating or property-based creator (other than the canonical constructor
-of a record), an external type id, unwrapped or merging properties, or, for
-records, an any-setter or injectable values. A bean whose own shape is
+delegating creator, an external type id, or unwrapped or merging properties. A
+bean with a property-based creator also keeps the stock deserializer when it
+has a property that is not a parameter of the creator (such as one with a
+setter), an any-setter, or injectable values. A bean whose own shape is
 `@JsonFormat(shape = JsonFormat.Shape.ARRAY)` (by annotation or config
 override) keeps the stock deserializer and serializer: stock reads and
 writes it with its own as-array code. HotSpot does not compile methods over
@@ -373,21 +374,17 @@ the same databind.
 | 1000 beans, 8 `int` properties, write       |   1.14x |        1.59x |
 | 1000 beans, 5 properties, read              |   1.06x |        1.20x |
 | 1000 beans, 5 properties, write             |   1.01x |        1.22x |
-| Same beans through a `@JsonCreator`, read   |   1.26x |        1.02x |
+| Same beans through a `@JsonCreator`, read   |   1.26x |        1.33x |
 | 40-property bean, read                      |   1.06x |        1.36x |
 | 40-property bean, write                     |   1.25x |        1.72x |
 | 200-property bean, read                     |   1.04x |        0.99x |
 | 200-property bean, write                    |   1.14x |        2.07x |
 
-Two rows are slower than classic Blackbird. In both, this version keeps the
-stock deserializer:
-
-- A POJO with a property-based `@JsonCreator` stays on the stock
-  deserializer. Classic Blackbird accelerates that creator.
-- The generated reader of the 200-property bean would be larger than 7000
-  bytes of bytecode, so the bean keeps the stock deserializer. HotSpot does
-  not compile methods over 8000 bytes (`DontCompileHugeMethods`), and an
-  interpreted reader was 3.7 times slower than stock.
+The read of the 200-property bean is slower than with classic Blackbird. Its
+generated reader would be larger than 7000 bytes of bytecode, so the bean keeps
+the stock deserializer. HotSpot does not compile methods over 8000 bytes
+(`DontCompileHugeMethods`), and an interpreted reader was 3.7 times slower than
+stock.
 
 Cold start costs more than stock. The first read and write of 500 distinct
 types (250 records and 250 setter beans) in a fresh JVM take 0.83 ms per

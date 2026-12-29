@@ -22,8 +22,8 @@ JDKs.
   generated codec, a stock property inside it, or the stock (de)serializer for
   the whole bean. The checks look at the (de)serializer that the mapper uses,
   not at the placeholder that a modifier sees. The scenarios cover polymorphic
-  values, non-standard creation, property wrappers, ignoral sets, absent
-  record components, construction and setter failures, builder setters that
+  values, creators, other non-standard creation, property wrappers, ignoral
+  sets, absent record components, construction and setter failures, builder setters that
   return null, null serializers, self-references, failures with their
   reference paths, and wide beans.
 - `prebaked`: codecs generated at build time, from the generator and from

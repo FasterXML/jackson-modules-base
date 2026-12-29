@@ -1,6 +1,8 @@
 package tools.jackson.module.blackbird.deser;
 
 import java.lang.invoke.MethodHandle;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -9,7 +11,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import tools.jackson.core.sym.PropertyNameMatcher;
@@ -31,6 +32,7 @@ import tools.jackson.databind.deser.std.StdValueInstantiator;
 import tools.jackson.databind.introspect.AnnotatedConstructor;
 import tools.jackson.databind.introspect.AnnotatedField;
 import tools.jackson.databind.introspect.AnnotatedMethod;
+import tools.jackson.databind.introspect.AnnotatedWithParams;
 import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
@@ -59,7 +61,8 @@ import tools.jackson.module.blackbird.internal.IndexMasks;
  * member access goes through {@link MemberHandles}; what it cannot reach
  * demotes to stock.
  * A STATIC codec links what {@link StaticLinkage} accepts: another member is a
- * STOCK arm, and a record or builder it cannot construct gets no codec.
+ * STOCK arm, and a bean or builder it cannot construct gets no codec, except
+ * through a default creator, which the stock instantiator calls.
  */
 final class BBReaderFactory
 {
@@ -180,17 +183,13 @@ final class BBReaderFactory
         if (stock.buildMethod() != null) {
             return generateBuilder(delegate, ctxt, beanClass, stock, declaresViews, staticCodecs);
         }
-        if (beanClass.isRecord()) {
-            return generateRecord(delegate, ctxt, beanClass, stock, declaresViews, staticCodecs);
-        }
         // Stock builds the bean with the default creator and runs the
         // property loop only without "non-standard creation": a delegating
         // or property-based creator (also beside a default constructor), an
         // external type id, or unwrapped properties all take other stock
-        // paths, which the generated loop does not have.
-        if (stock.nonStandardCreation()) {
-            return gate(staticCodecs, delegate.handledType(),
-                    "non-standard creation (creator, external type id or unwrapped)");
+        // paths.
+        if (beanClass.isRecord() || stock.nonStandardCreation()) {
+            return generateCreator(delegate, ctxt, beanClass, stock, declaresViews, staticCodecs);
         }
         // A constant constructor handle is only equivalent when the
         // instantiator is the stock one and its default creator IS the
@@ -345,11 +344,11 @@ final class BBReaderFactory
         return IndexMasks.fits(props.size()) ? ViewStrategy.MASK : ViewStrategy.DELEGATE;
     }
 
-    // Records collect components into typed locals and construct through the
-    // canonical constructor; every property must be a plain CreatorProperty
-    // whose creator index lines up with its record component and whose type
-    // fits the component's type.
-    private static ValueDeserializer<Object> generateRecord(BeanDeserializerBase delegate,
+    // The arguments of a property-based creator (the canonical constructor of a
+    // record, or another constructor or static factory method) collect in typed
+    // locals. Every property must be a plain CreatorProperty whose type fits its
+    // parameter.
+    private static ValueDeserializer<Object> generateCreator(BeanDeserializerBase delegate,
             DeserializationContext ctxt, Class<?> beanClass, Source stock,
             boolean declaresViews, StaticCodecs staticCodecs)
             throws ReflectiveOperationException {
@@ -361,87 +360,74 @@ final class BBReaderFactory
         if (creator == null || stock.hasDelegateCreator() || stock.hasExternalTypeId()
                 || stock.hasUnwrapped() || stock.anySetter() != null
                 || stock.injectables()) {
-            return gate(staticCodecs, beanClass,
-                    "record creation is not the plain canonical constructor");
+            return gate(staticCodecs, beanClass, "non-standard creation (delegating creator,"
+                    + " external type id, unwrapped, any-setter or injection)");
         }
-        // The generated code constructs through the canonical constructor and
-        // mirrors the failure handling of the stock instantiator. A
-        // @JsonCreator factory or a custom instantiator must construct
-        // through the instantiator, so such records stay on the stock path.
-        // An AnnotatedConstructor whose parameter types equal the component
-        // types (checked below) is the canonical constructor: a second
-        // constructor with the same signature cannot exist.
+        // The generated code calls the creator itself and mirrors the failure
+        // handling of the stock instantiator; a custom one must construct.
+        AnnotatedWithParams member = delegate.getValueInstantiator().getWithArgsCreator();
         if (delegate.getValueInstantiator().getClass() != StdValueInstantiator.class
-                || !(delegate.getValueInstantiator().getWithArgsCreator()
-                        instanceof AnnotatedConstructor ctor)) {
-            return gate(staticCodecs, beanClass, "record creator is not the constructor");
+                || !(member instanceof AnnotatedConstructor || member instanceof AnnotatedMethod)) {
+            return gate(staticCodecs, beanClass, "custom value instantiator");
         }
-        RecordComponent[] comps = beanClass.getRecordComponents();
-        // The seen-component mask in the generated code is one long.
-        if (!IndexMasks.fits(comps.length) || comps.length == 0) {
-            return gate(staticCodecs, beanClass, "record size");
+        Executable executable = (Executable) member.getAnnotated();
+        Class<?>[] paramTypes = executable.getParameterTypes();
+        // The mask of seen arguments in the generated code is one long.
+        if (!IndexMasks.fits(paramTypes.length) || paramTypes.length == 0) {
+            return gate(staticCodecs, beanClass, "creator size");
         }
         SettableBeanProperty[] creatorProps = creator.allPropertiesInOrder();
-        if (creatorProps.length != comps.length) {
-            return gate(staticCodecs, beanClass, "record creator arity");
-        }
-        Class<?>[] compTypes = new Class<?>[comps.length];
-        for (int i = 0; i < comps.length; i++) {
-            compTypes[i] = comps[i].getType();
-        }
-        // Property types need only fit their components (below), so a
-        // non-canonical @JsonCreator constructor of the same arity with
-        // narrower parameter types would pass that check: compare the
-        // constructor's own signature with the components.
-        if (!Arrays.equals(ctor.getAnnotated().getParameterTypes(), compTypes)) {
-            return gate(staticCodecs, beanClass, "record creator is not the canonical constructor");
+        if (creatorProps.length != paramTypes.length) {
+            return gate(staticCodecs, beanClass, "creator arity");
         }
         // Stock reads names through the creator, then through the bean
-        // properties for non-creator ones; records whose bean properties are
-        // not all creator properties keep the stock path.
+        // properties, whose values it stores after the creation: a bean with
+        // such a property, or such a name, keeps the stock path. A record
+        // ignores the names of its components that only the properties have.
         for (SettableBeanProperty prop : stock.beanProperties()) {
-            if (!(prop instanceof CreatorProperty)) {
+            if (!(prop instanceof CreatorProperty)
+                    || (!beanClass.isRecord() && !creatorFindsNames(ctxt, creator, prop))) {
                 return gate(staticCodecs, beanClass,
-                        "record with non-creator property " + prop.getName());
+                        "creator beside the property " + prop.getName());
             }
         }
-        for (int i = 0; i < comps.length; i++) {
+        for (int i = 0; i < paramTypes.length; i++) {
             SettableBeanProperty prop = creatorProps[i];
             // Wrapper classes (managed references among them) do work at
             // construction that the typed-locals loop does not. A type-variable
-            // component erases to its bound; the resolved type need only fit it.
+            // parameter erases to its bound; the resolved type need only fit it.
             if (prop == null || prop.getClass() != CreatorProperty.class
                     || prop.getCreatorIndex() != i
                     || prop.getMetadata().getMergeInfo() != null
                     || prop.getInjectionDefinition() != null
-                    || !compTypes[i].isAssignableFrom(prop.getType().getRawClass())) {
-                return gate(staticCodecs, beanClass, "record component " + i);
+                    || !paramTypes[i].isAssignableFrom(prop.getType().getRawClass())) {
+                return gate(staticCodecs, beanClass, "creator parameter " + i);
             }
         }
-        MethodHandle recordCtor = null;
-        Link recordLink = null;
+        Construction construction;
         if (staticCodecs.linksStatically()) {
-            // STATIC: new + invokespecial, or HIDDEN's gate on an access failure.
-            recordLink = StaticLinkage.constructor(ctor.getAnnotated(), beanClass);
-            if (recordLink == null) {
-                return gate(staticCodecs, beanClass, "record ctor access");
+            // STATIC: a direct call, or HIDDEN's gate on an access failure.
+            Link link = (executable instanceof Constructor<?> ctor)
+                    ? StaticLinkage.constructor(ctor, beanClass)
+                    : StaticLinkage.factory((Method) executable, beanClass);
+            if (link == null) {
+                return gate(staticCodecs, beanClass, "creator access");
             }
+            construction = new Construction(Mode.CREATOR, null, null, link);
         } else {
             try {
-                recordCtor = MemberHandles.constructor(ctor.getAnnotated());
+                construction = Construction.creator(MemberHandles.creator(executable));
             } catch (IllegalAccessException e) {
-                // The lookup cannot reach the canonical constructor, so databind
-                // could not open it either: demote, stock fails the same way at
-                // first use.
-                return gate(staticCodecs, beanClass, "record ctor access");
+                // The lookup cannot reach the creator, so databind could not
+                // open it either: demote, stock fails the same way at first use.
+                return gate(staticCodecs, beanClass, "creator access");
             }
         }
-        List<GenProp> props = new ArrayList<>(comps.length);
-        String[] localNames = new String[comps.length];
-        for (int i = 0; i < comps.length; i++) {
-            Class<?> compType = compTypes[i];
+        List<GenProp> props = new ArrayList<>(paramTypes.length);
+        String[] localNames = localNames(beanClass, executable, paramTypes);
+        for (int i = 0; i < paramTypes.length; i++) {
+            Class<?> paramType = paramTypes[i];
             SettableBeanProperty prop = creatorProps[i];
-            localNames[i] = comps[i].getName();
             ValueDeserializer<?> valueDeser = prop.getValueDeserializer();
             Kind kind;
             ValueDeserializer<?> child = null;
@@ -450,25 +436,25 @@ final class BBReaderFactory
                 kind = Kind.STOCK;
                 reason = POLYMORPHIC;
             } else if (staticCodecs.linksStatically()
-                    ? valueDeser instanceof BeanDeserializerBase && !compType.isPrimitive()
+                    ? valueDeser instanceof BeanDeserializerBase && !paramType.isPrimitive()
                     : isCodec(valueDeser)) {
                 kind = Kind.CHILD;
                 child = valueDeser;
             } else {
                 // The resolved type: a type variable resolved to String reads
-                // through the String arm into the component's erased local.
+                // through the String arm into the parameter's erased local.
                 kind = scalarKind(prop.getType().getRawClass());
                 if (kind == null || valueDeser == null
                         || valueDeser.getClass() != STOCK_SCALAR_DESERS.get(kind)
                         || (staticCodecs.linksStatically() && !deserializerFits(valueDeser,
                                 prop.getType().getRawClass()))) {
                     kind = callsDeserializer(valueDeser, prop.getType().getRawClass())
-                            && !compType.isPrimitive() ? Kind.VALUE : Kind.STOCK;
+                            && !paramType.isPrimitive() ? Kind.VALUE : Kind.STOCK;
                     child = (kind == Kind.VALUE) ? valueDeser : null;
-                    reason = (kind == Kind.STOCK) ? noArm(compType, valueDeser) : null;
+                    reason = (kind == Kind.STOCK) ? noArm(paramType, valueDeser) : null;
                 }
             }
-            props.add(new GenProp(prop.getName(), kind, prop, compType, child, null, null,
+            props.add(new GenProp(prop.getName(), kind, prop, paramType, child, null, null,
                     prop.isRequired(), reason));
         }
         // The stock fallback paths of the codec read non-creator names
@@ -476,24 +462,44 @@ final class BBReaderFactory
         // initialize next.
         BeanPropertyMap beanProps = stock.beanProperties();
         beanProps.initMatcher(ctxt.tokenStreamFactory());
-        RecordNames names = recordNames(ctxt, creator, beanProps, props);
+        CreatorNames names = creatorNames(ctxt, creator, beanProps, props);
         return staticCodecs.reader(beanClass, props, names.matcher(), names.matchArms(),
-                delegate, beanProps, (recordLink != null)
-                        ? new Construction(Mode.RECORD, null, null, recordLink)
-                        : Construction.record(recordCtor), false,
+                delegate, beanProps, construction, false,
                 viewStrategy(ctxt, delegate, props, declaresViews), localNames);
     }
 
-    private record RecordNames(PropertyNameMatcher matcher, int[] matchArms) {}
+    // For debuggers. A record's canonical constructor is the creator with the
+    // types of the components: no other has the same signature.
+    private static String[] localNames(Class<?> beanClass, Executable creator,
+            Class<?>[] paramTypes) {
+        String[] names = new String[paramTypes.length];
+        RecordComponent[] comps = (creator instanceof Constructor<?>)
+                ? beanClass.getRecordComponents() : null;
+        boolean canonical = comps != null && Arrays.equals(paramTypes,
+                Arrays.stream(comps).map(RecordComponent::getType).toArray(Class<?>[]::new));
+        for (int i = 0; i < names.length; i++) {
+            names[i] = canonical ? comps[i].getName() : "arg" + i;
+        }
+        return names;
+    }
 
-    // Stock reads a record's names through PropertyBasedCreator
+    private static boolean creatorFindsNames(DeserializationContext ctxt,
+            PropertyBasedCreator creator, SettableBeanProperty prop) {
+        return creator.findCreatorProperty(prop.getName()) != null
+                && prop.findAliases(ctxt.getConfig()).stream()
+                        .allMatch(a -> creator.findCreatorProperty(a.getSimpleName()) != null);
+    }
+
+    private record CreatorNames(PropertyNameMatcher matcher, int[] matchArms) {}
+
+    // Stock reads the names through PropertyBasedCreator
     // .findCreatorProperty: a map of primary names and aliases (lower-cased
-    // with Locale.ROOT when case-insensitive) without the names to ignore.
+    // with the locale of the names when case-insensitive) without the names to ignore.
     // The matcher here holds exactly the names that map finds for each
-    // component. A component whose name it does not find (an ignored one)
+    // parameter. A parameter whose name it does not find (an ignored one)
     // gets no name: the document's value takes the unknown path, as in
-    // stock, and the component keeps the stock absent value.
-    private static RecordNames recordNames(DeserializationContext ctxt,
+    // stock, and the parameter keeps the stock absent value.
+    private static CreatorNames creatorNames(DeserializationContext ctxt,
             PropertyBasedCreator creator, BeanPropertyMap beanProps, List<GenProp> props) {
         List<Named> names = new ArrayList<>();
         List<Integer> arms = new ArrayList<>();
@@ -516,13 +522,14 @@ final class BBReaderFactory
         }
         // false: the matcher interns the names itself.
         PropertyNameMatcher matcher = beanProps.isCaseInsensitive()
-                ? ctxt.tokenStreamFactory().constructCINameMatcher(names, false, Locale.ROOT)
+                ? ctxt.tokenStreamFactory().constructCINameMatcher(names, false,
+                        beanProps.getLocale())
                 : ctxt.tokenStreamFactory().constructNameMatcher(names, false);
         int[] matchArms = new int[arms.size()];
         for (int k = 0; k < matchArms.length; k++) {
             matchArms[k] = arms.get(k);
         }
-        return new RecordNames(matcher, matchArms);
+        return new CreatorNames(matcher, matchArms);
     }
 
     // Generated stores are only equivalent for the plain stock property
