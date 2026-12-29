@@ -19,10 +19,10 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.module.SimpleModule;
 import tools.jackson.databind.ser.BeanPropertyWriter;
 import tools.jackson.databind.ser.ValueSerializerModifier;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
-import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 import tools.jackson.module.blackbird.testutil.Prebake;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -131,7 +131,7 @@ public class PrebakedViewsTest
         Prebake.write(dir, mapper(true, null), List.of(Viewed.class));
         try (URLClassLoader owner = Prebake.owner(dir)) {
             Object viewed = Prebake.in(owner, Viewed.class).getConstructor().newInstance();
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             String prebaked = writeAsPublic(mapper(false, module), viewed);
             assertTrue(module.prebakedCodecs().lookups().stream().anyMatch(l -> l.found()
                     && l.direction() == Direction.SERIALIZER), module.prebakedCodecs().lookups().toString());
@@ -143,19 +143,19 @@ public class PrebakedViewsTest
     // run with it on b, the writer built is not found.
     @Test
     public void viewedPropertiesAreInTheKey() throws Exception {
-        StaticCodecGenerator.Result r = Prebake.write(dir,
+        PrebakedCodecGenerator.Result r = Prebake.write(dir,
                 JsonMapper.builder().addMixIn(TwoInts.class, InternalA.class).build(),
                 List.of(TwoInts.class));
-        assertTrue(r.classNames().keySet().stream().anyMatch(n -> n.contains(".BBWriter_")),
+        assertTrue(r.classNames().stream().anyMatch(n -> n.contains(".BBWriter_")),
                 r.classNames().toString());
         try (URLClassLoader owner = Prebake.owner(dir)) {
             Class<?> twoInts = Prebake.in(owner, TwoInts.class);
             Object value = twoInts.getConstructor().newInstance();
             JsonMapper.Builder b = JsonMapper.builder().addMixIn(twoInts, InternalB.class);
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             assertEquals(writeAsPublic(b.build(), value), writeAsPublic(b.addModule(module).build(), value));
-            assertEquals(List.of(new Lookup(TwoInts.class.getName(), Direction.SERIALIZER, false)),
-                    module.prebakedCodecs().lookups());
+            assertEquals(List.of(TwoInts.class.getName() + " SERIALIZER not found"),
+                    module.prebakedCodecs().lookups().stream().map(Object::toString).toList());
         }
     }
 }

@@ -30,9 +30,10 @@ import tools.jackson.databind.introspect.AnnotatedMethod;
 import tools.jackson.databind.introspect.JacksonAnnotationIntrospector;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.module.SimpleModule;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PackageVersion;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.deser.BBDeserializerModifier;
 import tools.jackson.module.blackbird.ser.BBSerializerModifier;
@@ -115,13 +116,13 @@ public class PrebakedKeyTest
         assertEquals("OK x=0 y=5", read(second, owner));
 
         // Owner's loader defines Owner's codecs (generated with first) too.
-        for (String codec : Prebake.write(dir, first, List.of(owner)).classNames().keySet()) {
+        for (String codec : Prebake.write(dir, first, List.of(owner)).classNames()) {
             loader.classes.put(codec, Files.readAllBytes(dir.resolve(codec.replace('.', '/') + ".class")));
         }
-        BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+        PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
         ObjectMapper prebaked = second.rebuild().addModule(module).build();
         assertEquals("OK x=0 y=5", read(prebaked, owner));
-        assertEquals("[Lookup[beanClassName=keytest.Owner, direction=DESERIALIZER, found=false]]",
+        assertEquals("[keytest.Owner DESERIALIZER not found]",
                 module.prebakedCodecs().lookups().toString());
     }
 
@@ -129,8 +130,8 @@ public class PrebakedKeyTest
     // the same text: ("a,b", "c") and ("a", "b,c").
     @Test
     public void recordComponentsWhoseNamesJoinToTheSameText() throws Exception {
-        StaticCodecGenerator.Result r1 = generate(intRecord("a,b", "c"));
-        StaticCodecGenerator.Result r2 = generate(intRecord("a", "b,c"));
+        PrebakedCodecGenerator.Result r1 = generate(intRecord("a,b", "c"));
+        PrebakedCodecGenerator.Result r2 = generate(intRecord("a", "b,c"));
         assertEquals(2, r1.files().size(), r1.files().keySet().toString());
         assertEquals(2, r2.files().size(), r2.files().keySet().toString());
         for (Map.Entry<String, byte[]> f : r1.files().entrySet()) {
@@ -160,17 +161,16 @@ public class PrebakedKeyTest
             assertTrue(stock.startsWith("THROWS tools.jackson.databind.exc.MismatchedInputException"),
                     stock);
 
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             ObjectMapper prebaked = requiresB.rebuild().addModule(module).build();
             assertEquals(stock, attempt(() -> prebaked.readValue("{\"a\":\"x\"}", pair)));
-            assertEquals("[Lookup[beanClassName=" + Pair.class.getName()
-                    + ", direction=DESERIALIZER, found=false]]",
+            assertEquals("[" + Pair.class.getName() + " DESERIALIZER not found]",
                     module.prebakedCodecs().lookups().toString());
         }
     }
 
-    private static StaticCodecGenerator.Result generate(Class<?> type) {
-        return StaticCodecGenerator.generate(JsonMapper.builder().build(), List.of(type),
+    private static PrebakedCodecGenerator.Result generate(Class<?> type) {
+        return Prebake.generate(JsonMapper.builder().build(), List.of(type),
                 (t, reason) -> fail(t + ": " + reason));
     }
 

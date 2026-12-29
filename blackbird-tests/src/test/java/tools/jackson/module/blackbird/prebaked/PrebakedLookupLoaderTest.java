@@ -29,10 +29,11 @@ import tools.jackson.core.JsonParser;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.deser.jdk.StackTraceElementDeserializer;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 import tools.jackson.module.blackbird.testutil.Prebake;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -60,7 +61,7 @@ public class PrebakedLookupLoaderTest
     // loader over dir sees classes of its codecs' names.
     private URLClassLoader bake() throws Exception {
         codecNames = Prebake.write(dir, JsonMapper.builder().build(), List.of(Bean.class))
-                .classNames().keySet();
+                .classNames();
         Path file = dir.resolve(Bean.class.getName().replace('.', '/') + ".class");
         Files.createDirectories(file.getParent());
         try (InputStream in = Bean.class.getResourceAsStream("PrebakedLookupLoaderTest$Bean.class")) {
@@ -109,7 +110,7 @@ public class PrebakedLookupLoaderTest
                 for (ClassLoader used : new ClassLoader[] { null, app, y }) {
                     List<List<Boolean>> actual = new ArrayList<>();
                     for (Class<?> bean : List.of(copy, Bean.class)) {
-                        BlackbirdModule module = inContext(made, BlackbirdModule::withPrebakedCodecs);
+                        PrebakedBlackbirdModule module = inContext(made, BlackbirdModule::withPrebakedCodecs);
                         actual.add(inContext(used, () -> use(module, bean)));
                     }
                     assertEquals(expected, actual, "made under " + made + ", used under " + used);
@@ -177,7 +178,7 @@ public class PrebakedLookupLoaderTest
             assertEquals(Map.of(), Prebake.write(dir, JsonMapper.builder().build(),
                     List.of(type)).files());
         }
-        BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+        PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
         ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
         ObjectMapper plain = JsonMapper.builder().build();
         Point point = new Point(1, 2);
@@ -205,7 +206,7 @@ public class PrebakedLookupLoaderTest
     // Blackbird in a loader whose child has the application's classes).
     @Test
     public void codecsFoundBesideTheirBeans() throws Exception {
-        StaticCodecGenerator.Result r = StaticCodecGenerator.generate(JsonMapper.builder().build(),
+        PrebakedCodecGenerator.Result r = Prebake.generate(JsonMapper.builder().build(),
                 List.of(Order.class, Invoice.class, PrebakedLoaderTest.Built.class,
                         StackTraceElement.class), (t, why) -> fail(t + ": " + why));
         String here = getClass().getPackageName() + ".";
@@ -219,12 +220,12 @@ public class PrebakedLookupLoaderTest
                 here + "BBWriter_PrebakedLookupLoaderTest$Invoice",
                 here + "BBReader_PrebakedLookupLoaderTest$Money",
                 here + "BBWriter_PrebakedLookupLoaderTest$Money"),
-                r.classNames().keySet().stream().map(n -> n.substring(0, n.lastIndexOf('_')))
+                r.classNames().stream().map(n -> n.substring(0, n.lastIndexOf('_')))
                         .collect(Collectors.toSet()));
         assertEquals(9, r.classNames().size());
         List<URL> jars = List.of(location(BlackbirdModule.class), location(ObjectMapper.class),
                 location(JsonParser.class), location(JsonProperty.class));
-        for (String codec : r.classNames().keySet()) {
+        for (String codec : r.classNames()) {
             String file = codec.replace('.', '/') + ".class";
             Path to = dir.resolve(codec.startsWith(databind) ? "jackson" : "app").resolve(file);
             Files.createDirectories(to.getParent());
@@ -252,7 +253,7 @@ public class PrebakedLookupLoaderTest
     /** Runs in the loader of the application's classes; writes and reads every value. */
     public static class UseAll {
         public static List<String> run() {
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
             ObjectMapper plain = JsonMapper.builder().build();
             for (Object value : List.of(new Order(), new Invoice(), new PrebakedLoaderTest.Built(),
@@ -275,13 +276,13 @@ public class PrebakedLookupLoaderTest
         return (source == null) ? null : source.getLocation();
     }
 
-    private static List<Boolean> use(BlackbirdModule module, Class<?> bean) throws Exception {
+    private static List<Boolean> use(PrebakedBlackbirdModule module, Class<?> bean) throws Exception {
         return use(module, bean, "{\"n\":3}");
     }
 
     // Reads and writes a value of the bean with a mapper of the module, as
     // plain Jackson does; whether each direction found its codec.
-    private static List<Boolean> use(BlackbirdModule module, Class<?> bean, String json)
+    private static List<Boolean> use(PrebakedBlackbirdModule module, Class<?> bean, String json)
             throws Exception {
         return use(JsonMapper.builder().addModule(module).build(), bean, json);
     }
@@ -290,8 +291,8 @@ public class PrebakedLookupLoaderTest
         ObjectMapper plain = JsonMapper.builder().build();
         assertEquals(plain.writeValueAsString(plain.readValue(json, bean)),
                 mapper.writeValueAsString(mapper.readValue(json, bean)));
-        List<Lookup> lookups = ((BlackbirdModule) mapper.registeredModules().iterator().next())
-                .prebakedCodecs().lookups();
+        List<Lookup> lookups = ((PrebakedBlackbirdModule) mapper.registeredModules()
+                .iterator().next()).prebakedCodecs().lookups();
         assertEquals(2, lookups.size(), lookups.toString());
         return lookups.stream().map(Lookup::found).toList();
     }

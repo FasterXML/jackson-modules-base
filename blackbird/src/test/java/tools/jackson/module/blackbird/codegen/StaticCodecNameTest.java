@@ -69,12 +69,12 @@ public class StaticCodecNameTest
                 "handleName", "mode", "injectables", "views", "matchArms", "localNames",
                 "inputNames", "staticForm", "fillAbsent");
         assertComponents(ReaderCodegen.GenProp.class, "name", "kind", "stock", "type", "child",
-                "handle", "link", "required");
+                "handle", "link", "required", "reason");
         assertComponents(WriterCodegen.Plan.class, "className", "props", "stockName", "nameName",
                 "childName", "selfName", "handleName", "views", "includeByDefault",
                 "nativePolyWrites", "staticForm");
         assertComponents(WriterCodegen.GenWProp.class, "kind", "stock", "name", "child", "handle",
-                "link", "skipNull");
+                "link", "skipNull", "reason");
         assertComponents(StaticLinkage.Form.class, "fieldNames", "fieldTypes", "links", "viewed", "names");
         assertComponents(StaticLinkage.Link.class, "op", "owner", "ownerInterface", "name",
                 "methodType", "fieldType", "member");

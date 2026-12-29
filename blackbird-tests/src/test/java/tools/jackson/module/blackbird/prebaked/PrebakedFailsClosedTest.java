@@ -21,9 +21,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 import tools.jackson.module.blackbird.testutil.Prebake;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -127,7 +128,7 @@ public class PrebakedFailsClosedTest
             failure.apply(probe, broken);
         }
         try (URLClassLoader owner = Prebake.owner(dir)) {
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             ObjectMapper plain = JsonMapper.builder().build();
             ObjectMapper bb = JsonMapper.builder().addModule(module).build();
             for (Class<?> bean : List.of(A.class, B.class)) {
@@ -145,10 +146,10 @@ public class PrebakedFailsClosedTest
         }
     }
 
-    private static String writerOfA(StaticCodecGenerator.Result r) {
-        return r.classNames().keySet().stream().filter(name -> name.contains(".BBWriter_")
-                && r.classNames().get(name).equals(A.class.getName()))
-                .findFirst().orElseThrow(() -> new AssertionError(r.classNames()));
+    private static String writerOfA(PrebakedCodecGenerator.Result r) {
+        return r.classNames().stream().filter(name -> name.contains(
+                ".BBWriter_PrebakedFailsClosedTest$A_"))
+                .findFirst().orElseThrow(() -> new AssertionError(r.classNames().toString()));
     }
 
     // A public class of that name, extending Object, with a (CodecArguments) constructor.

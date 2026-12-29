@@ -8,18 +8,19 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.function.BiConsumer;
+import java.util.TreeSet;
 
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.ser.PropertyWriter;
 import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.ClassFileEmitters;
-import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 
 /**
@@ -33,17 +34,101 @@ import tools.jackson.module.blackbird.codegen.StaticCodecs;
  *
  * @since 3.4
  */
-public final class StaticCodecGenerator
+public final class PrebakedCodecGenerator
 {
-    /**
-     * The class files, by resource path, and the names of those classes
-     * (which a native image must register for reflective instantiation),
-     * each mapped to the class whose loader
-     * {@link BlackbirdModule#withPrebakedCodecs()} loads it through: its bean
-     * class (a builder-based reader's builder), or a Blackbird class for a
-     * bean of the JDK. Each must be defined by that class's loader.
-     */
-    public record Result(Map<String, byte[]> files, Map<String, String> classNames) {}
+    /** The generated codecs, and what stays with the stock (de)serializers. */
+    public static final class Result
+    {
+        private final Map<String, byte[]> _files;
+        private final Set<String> _classNames;
+        private final List<Unaccelerated> _unaccelerated;
+
+        private Result(Map<String, byte[]> files, Set<String> classNames,
+                List<Unaccelerated> unaccelerated) {
+            _files = Collections.unmodifiableMap(files);
+            _classNames = Collections.unmodifiableSet(classNames);
+            _unaccelerated = List.copyOf(unaccelerated);
+        }
+
+        /**
+         * The class files, by resource path. Each must be shipped where the
+         * bean's class loader (and, on the module path, its module) defines
+         * it: with the classes of its package.
+         */
+        public Map<String, byte[]> files() {
+            return _files;
+        }
+
+        /** The class names, which a native image must register for reflective instantiation. */
+        public Set<String> classNames() {
+            return _classNames;
+        }
+
+        /** What stays stock. */
+        public List<Unaccelerated> unaccelerated() {
+            return _unaccelerated;
+        }
+    }
+
+    /** A type, or one property of a type, that no codec accelerates in one direction. */
+    public static final class Unaccelerated
+    {
+        private final Type _root;
+        private final String _typeName;
+        private final Direction _direction;
+        private final String _propertyName;
+        private final String _reason;
+        private final boolean _failure;
+
+        private Unaccelerated(Type root, Drop drop) {
+            _root = root;
+            _typeName = describe(drop.bean());
+            _direction = drop.direction();
+            _propertyName = drop.property();
+            _failure = drop.failure();
+            _reason = (drop.why() instanceof Throwable) ? "failed: " + describe(drop.why())
+                    : (String) drop.why();
+        }
+
+        /** The given type whose resolution met it first. */
+        public Type root() {
+            return _root;
+        }
+
+        public String typeName() {
+            return _typeName;
+        }
+
+        public Direction direction() {
+            return _direction;
+        }
+
+        /** The property, or null for the whole type. */
+        public String propertyName() {
+            return _propertyName;
+        }
+
+        /** Why, for people: the text can change in any release. */
+        public String reason() {
+            return _reason;
+        }
+
+        /**
+         * True when a codec was planned and not generated, or when the type
+         * did not resolve. False when Blackbird does not support the type or
+         * property, which is usual.
+         */
+        public boolean isFailure() {
+            return _failure;
+        }
+
+        @Override
+        public String toString() {
+            return ((_propertyName == null) ? "no " + _direction + " codec for " + _typeName
+                    : _direction + " property '" + _propertyName + "' of " + _typeName
+                            + " stays stock") + ": " + _reason;
+        }
+    }
 
     // A reached type (out of its containers) nested deeper than this is not
     // walked: a generic type whose property types grow (Node<T> with a
@@ -54,37 +139,25 @@ public final class StaticCodecGenerator
     // grow in breadth) stops there.
     static final int MAX_WALKED_TYPES = 10_000;
 
-    private StaticCodecGenerator() {}
+    private PrebakedCodecGenerator() {}
 
     /**
      * Generates the codecs of the given types as a copy of {@code mapper} (with
      * Blackbird in place of any registered BlackbirdModule) resolves them, and
-     * of the declared property types their serializers reach (values of other
-     * run-time types must be given as types; a reached type nested more than
-     * 8 levels deep is not walked, and a root's walk stops past 10,000
-     * types). The files do not depend on the order of the types.
+     * of the declared property types their serializers reach. Values of other
+     * run-time types must be given as types. A reached type nested more than
+     * 8 levels deep is not walked, and a root's walk stops past 10,000 types.
+     * The files do not depend on the order of the types.
      *<p>
-     * {@code skipped} gets the root type and, once per distinct text,
-     * {@code "no SERIALIZER codec for <type>: <why>"} (or DESERIALIZER) for:
-     * the root's side that fails to resolve (the other side is unaffected) or
-     * is a hidden class; a type the walk reaches whose serializer fails to
-     * resolve; the types beyond a walk that stops; and each codec Blackbird
-     * plans and does not generate (a hidden class, a method over the size
-     * limit, a class loader that resolves a class the codec links to another
-     * class) or fails to plan or generate (in Blackbird's strict mode that
-     * also fails the resolution in progress). A failure reads
-     * {@code failed: <its toString()>}, made only when reported. Each is
-     * reported under the root whose resolution, during this call and on its
-     * thread, met it: databind resolves a (de)serializer once, so a codec
-     * comes under the first root that reaches it. Not reported: a bean that a
-     * gate leaves stock (no codec is planned), a type nested too deep to walk,
-     * and a stack overflow inside Blackbird outside strict mode. The JVM's
-     * own errors other than a stack overflow propagate.
+     * A type that fails to resolve costs only its own codecs, and is reported
+     * in {@link Result#unaccelerated()} like everything else that stays stock.
+     * The report has each entry once, under the first given type that meets
+     * it. It does not include a stack overflow inside Blackbird. The JVM's own
+     * errors other than a stack overflow propagate.
      *
      * @throws IllegalStateException when this runtime cannot emit codecs (before Java 25)
      */
-    public static Result generate(ObjectMapper mapper, Collection<? extends Type> types,
-            BiConsumer<Type, String> skipped) {
+    public static Result generate(ObjectMapper mapper, Collection<? extends Type> types) {
         if (!ClassFileEmitters.available()) {
             throw new IllegalStateException("Prebaked Blackbird codecs need Java 25 or later"
                     + " at build time, and this runtime is Java " + Runtime.version(),
@@ -92,7 +165,11 @@ public final class StaticCodecGenerator
         }
         Definer definer = new Definer();
         ObjectMapper copy = mapper.rebuild()
-                .addModule(new BlackbirdModule.PrebakedModule(definer)).build();
+                .addModule(new PrebakedBlackbirdModule(definer)).build();
+        Set<JavaType> walked = new HashSet<>();
+        Map<JavaType, Type> tooDeep = new LinkedHashMap<>();
+        Set<Drop> reported = new HashSet<>();
+        List<Unaccelerated> unaccelerated = new ArrayList<>();
         for (Type type : types) {
             // Each side alone: one that fails costs only its own codecs.
             for (Direction side : Direction.values()) {
@@ -105,33 +182,39 @@ public final class StaticCodecGenerator
                     } else {
                         copy._serializationContext().findRootValueSerializer(javaType);
                         walk(copy, javaType, definer);
+                        walked.add(javaType);
                     }
                 } catch (Throwable e) {
                     definer.drop(side, type, recoverable(e));
                 }
             }
-            // Outside the attempts: a callback that throws is called once.
-            Set<String> reported = new HashSet<>();
+            definer.tooDeep().forEach(deep -> tooDeep.putIfAbsent(deep, type));
             for (Drop drop : definer.dropped()) {
-                String text = drop.text();
-                if (reported.add(text)) {
-                    skipped.accept(type, text);
+                // By content: a failure met again is another exception. A type
+                // that is not a class by name: its hashCode() can be user code.
+                Unaccelerated u = new Unaccelerated(type, drop);
+                if (reported.add(new Drop(u._direction,
+                        (drop.bean() instanceof Class) ? drop.bean() : u._typeName,
+                        u._propertyName, u._reason, u._failure))) {
+                    unaccelerated.add(u);
                 }
             }
         }
+        // One that is given too is walked as a root. Not a failure: a generic
+        // type can grow without end.
+        tooDeep.keySet().removeAll(walked);
+        tooDeep.forEach((deep, type) -> unaccelerated.add(new Unaccelerated(type,
+                new Drop(Direction.SERIALIZER, deep, null, "nested deeper than "
+                        + MAX_WALK_DEPTH + " levels: give it as a type to walk it", false))));
         synchronized (definer) {
-            return new Result(Collections.unmodifiableMap(new TreeMap<>(definer._files)),
-                    Collections.unmodifiableMap(new TreeMap<>(definer._defined)));
+            return new Result(new TreeMap<>(definer._files), new TreeSet<>(definer._defined),
+                    unaccelerated);
         }
     }
 
-    // A codec not generated: bean is a type, why a reason or a failure.
-    private record Drop(Direction direction, Object bean, Object why) {
-        String text() {
-            return "no " + direction + " codec for " + describe(bean) + ": "
-                    + ((why instanceof Throwable) ? "failed: " + describe(why) : why);
-        }
-    }
+    // bean is a type or a text, why a reason or a failure.
+    private record Drop(Direction direction, Object bean, String property, Object why,
+            boolean failure) {}
 
     // The failure, unless it is the JVM's own error other than a stack
     // overflow, which propagates.
@@ -166,10 +249,10 @@ public final class StaticCodecGenerator
         if (root.isContainerType() || root.isReferenceType()) {
             // A container serializer has no bean properties: its content
             // (or referenced) type is reached as if it were a property's.
-            enqueue(root, seen, reached);
+            enqueue(root, seen, reached, definer);
         } else {
             seen.add(root);
-            enqueuePropertyTypes(copy, root, seen, reached);
+            enqueuePropertyTypes(copy, root, seen, reached, definer);
         }
         while (!reached.isEmpty()) {
             if (seen.size() > MAX_WALKED_TYPES) {
@@ -179,7 +262,7 @@ public final class StaticCodecGenerator
             }
             JavaType javaType = reached.poll();
             try {
-                enqueuePropertyTypes(copy, javaType, seen, reached);
+                enqueuePropertyTypes(copy, javaType, seen, reached, definer);
             } catch (Throwable e) {
                 definer.drop(Direction.SERIALIZER, javaType, recoverable(e));
             }
@@ -187,27 +270,27 @@ public final class StaticCodecGenerator
     }
 
     private static void enqueuePropertyTypes(ObjectMapper copy, JavaType beanType,
-            Set<JavaType> seen, Deque<JavaType> reached) {
+            Set<JavaType> seen, Deque<JavaType> reached, Definer definer) {
         Iterator<PropertyWriter> props =
                 copy._serializationContext().findValueSerializer(beanType).properties();
         while (props.hasNext()) {
-            enqueue(props.next().getType(), seen, reached);
+            enqueue(props.next().getType(), seen, reached, definer);
         }
     }
 
     // Containers are seen too: a container that contains itself ends here.
-    private static void enqueue(JavaType type, Set<JavaType> seen, Deque<JavaType> reached) {
+    private static void enqueue(JavaType type, Set<JavaType> seen, Deque<JavaType> reached,
+            Definer definer) {
         if (type == null || type.isPrimitive() || type.hasRawClass(Object.class)
                 || !seen.add(type)) {
             return;
         }
         if (type.isContainerType()) {
-            enqueue(type.getContentType(), seen, reached);
+            enqueue(type.getContentType(), seen, reached, definer);
         } else if (type.isReferenceType()) {
-            enqueue(type.getReferencedType(), seen, reached);
+            enqueue(type.getReferencedType(), seen, reached, definer);
         } else if (deeperThan(type, MAX_WALK_DEPTH)) {
-            CodegenDebug.log(() -> "prebake: not walking " + type + ": nested deeper than "
-                    + MAX_WALK_DEPTH);
+            definer._tooDeep.add(type);
         } else {
             reached.add(type);
         }
@@ -239,29 +322,35 @@ public final class StaticCodecGenerator
     // same whether the value's was planned first or not.
     private static final class Definer implements StaticCodecs
     {
-        final Map<String, String> _defined = new TreeMap<>();
+        final Set<String> _defined = new HashSet<>();
         final Map<String, byte[]> _files = new TreeMap<>();
-        // The codecs not generated since the last dropped().
+        // What stays stock, since the last dropped().
         private final List<Drop> _dropped = new ArrayList<>();
+        // The types that the current walk does not enter, for their depth.
+        private final Set<JavaType> _tooDeep = new LinkedHashSet<>();
 
         @Override
         public synchronized Object codec(Plan plan) throws ReflectiveOperationException {
-            if (_defined.containsKey(plan.className())) {
+            if (_defined.contains(plan.className())) {
                 return null;
             }
-            byte[] bytes;
+            ClassFileEmitters.StaticClass emitted;
             if (plan.beanClass().isHidden()) {
                 // Its name differs from one JVM to the next.
                 drop(plan.direction(), plan.beanClass(), "hidden class");
-            } else if ((bytes = ClassFileEmitters.emit(plan)) == null) {
+            } else if ((emitted = ClassFileEmitters.emit(plan)) == null) {
                 drop(plan.direction(), plan.beanClass(), "a method over the size limit");
             } else if (plan.instantiate(new CodecLoader(plan.beanClass().getClassLoader())
-                    .define(plan.className(), bytes)) == null) {
+                    .define(plan.className(), emitted.bytes())) == null) {
                 drop(plan.direction(), plan.beanClass(),
                         "its class loader resolves a class it links to another class");
             } else {
-                _defined.put(plan.className(), plan.beanClass().getName());
-                _files.put(plan.className().replace('.', '/') + ".class", bytes);
+                _defined.add(plan.className());
+                _files.put(plan.className().replace('.', '/') + ".class", emitted.bytes());
+                for (String property : emitted.leftToStock()) {
+                    stockProperty(plan.beanClass(), plan.direction(), property,
+                            "a method would be over the size limit");
+                }
             }
             return null;
         }
@@ -271,8 +360,25 @@ public final class StaticCodecGenerator
             drop(direction, beanClass, recoverable(failure));
         }
 
+        @Override
+        public synchronized void gated(Class<?> beanClass, Direction direction, String reason) {
+            _dropped.add(new Drop(direction, beanClass, null, reason, false));
+        }
+
+        @Override
+        public synchronized void stockProperty(Class<?> beanClass, Direction direction,
+                String property, String reason) {
+            _dropped.add(new Drop(direction, beanClass, property, reason, false));
+        }
+
+        List<JavaType> tooDeep() {
+            List<JavaType> types = List.copyOf(_tooDeep);
+            _tooDeep.clear();
+            return types;
+        }
+
         synchronized void drop(Direction direction, Object bean, Object why) {
-            _dropped.add(new Drop(direction, bean, why));
+            _dropped.add(new Drop(direction, bean, null, why, true));
         }
 
         synchronized List<Drop> dropped() {

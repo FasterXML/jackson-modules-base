@@ -35,12 +35,13 @@ import tools.jackson.databind.type.CollectionLikeType;
 import tools.jackson.databind.type.TypeBindings;
 import tools.jackson.databind.type.TypeFactory;
 import tools.jackson.databind.type.TypeModifier;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.testutil.Prebake;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * StaticCodecGenerator.generate accepts any type: a root it cannot give a
+ * PrebakedCodecGenerator.generate accepts any type: a root it cannot give a
  * codec gets none, and never fails the call. One test per category; each
  * also passes {@link GenerateModels.Good}, which must keep its two codecs.
  */
@@ -59,10 +60,10 @@ public class GenerateAnyTypeTest
     private List<String> generate(ObjectMapper mapper, Type... roots) {
         List<Type> types = new ArrayList<>(List.of(roots));
         types.add(GenerateModels.Good.class);
-        StaticCodecGenerator.Result r = StaticCodecGenerator.generate(mapper, types,
+        PrebakedCodecGenerator.Result r = Prebake.generate(mapper, types,
                 (type, reason) -> skipped.merge(type, reason.lines().findFirst().orElse(""),
                         (a, b) -> a + "; " + b));
-        List<String> beans = List.copyOf(r.classNames().values());
+        List<String> beans = Prebake.beans(r);
         assertEquals(2, beans.stream().filter(GOOD::equals).count(), "Good: " + beans);
         return beans;
     }
@@ -116,7 +117,7 @@ public class GenerateAnyTypeTest
         List<String> reasons = new ArrayList<>();
         IllegalStateException thrown = new IllegalStateException("callback");
         assertSame(thrown, assertThrows(IllegalStateException.class,
-                () -> StaticCodecGenerator.generate(JsonMapper.builder().build(), List.of(hidden),
+                () -> Prebake.generate(JsonMapper.builder().build(), List.of(hidden),
                         (type, reason) -> {
                             reasons.add(reason);
                             throw thrown;
@@ -266,10 +267,9 @@ public class GenerateAnyTypeTest
         }
     }
 
-    // A failure is described once, when it is reported: here the callback
-    // throws at the first report, and the second failure is never described.
+    // Each failure is described once, however often the report is read.
     @Test
-    public void failureDescribedOnlyWhenReported() {
+    public void failureDescribedOnce() {
         Described ser = new Described("ser");
         Described deser = new Described("deser");
         ObjectMapper mapper = JsonMapper.builder().addModule(new SimpleModule()
@@ -297,13 +297,15 @@ public class GenerateAnyTypeTest
                         return deserializer;
                     }
                 })).build();
-        IllegalStateException thrown = new IllegalStateException("callback");
-        assertSame(thrown, assertThrows(IllegalStateException.class,
-                () -> StaticCodecGenerator.generate(mapper, List.of(HasReached.class), (t, why) -> {
-                    throw thrown;
-                })));
+        PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(mapper,
+                List.of(HasReached.class));
+        for (int i = 0; i < 2; i++) {
+            String report = r.unaccelerated().toString();
+            assertTrue(report.contains("Described: ser") && report.contains("Described: deser"),
+                    report);
+        }
         assertEquals(1, ser.described);
-        assertEquals(0, deser.described);
+        assertEquals(1, deser.described);
     }
 
     // The JVM's own error from a description propagates, as from the failure.
@@ -331,8 +333,28 @@ public class GenerateAnyTypeTest
                         return serializer;
                     }
                 })).build();
-        assertSame(jvm, assertThrows(InternalError.class, () -> StaticCodecGenerator.generate(
+        assertSame(jvm, assertThrows(InternalError.class, () -> Prebake.generate(
                 mapper, List.of(HasReached.class), (t, why) -> { })));
+    }
+
+    // A type whose hashCode() fails costs only its own codecs, too.
+    @Test
+    public void typeWithoutAHashCode() {
+        Type bad = new Type() {
+            @Override
+            public int hashCode() {
+                throw new IllegalStateException("hashCode");
+            }
+
+            @Override
+            public String getTypeName() {
+                return "bad";
+            }
+        };
+        PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(
+                JsonMapper.builder().build(), List.of(bad, Reached.class));
+        assertEquals(List.of(Reached.class.getName(), Reached.class.getName()), Prebake.beans(r));
+        assertTrue(r.unaccelerated().stream().anyMatch(u -> u.root() == bad && u.isFailure()));
     }
 
     public static final class Viewed {
@@ -410,7 +432,7 @@ public class GenerateAnyTypeTest
     // build mapper after generate returned.
     @Test
     public void resultIsASnapshot() {
-        StaticCodecGenerator.Result r = StaticCodecGenerator.generate(JsonMapper.builder().build(),
+        PrebakedCodecGenerator.Result r = Prebake.generate(JsonMapper.builder().build(),
                 List.of(Keeps.class), (t, why) -> fail(t + ": " + why));
         Map<String, byte[]> files = Map.copyOf(r.files());
         KeepsContext.kept.findValueSerializer(Late.class);
@@ -426,10 +448,34 @@ public class GenerateAnyTypeTest
     public void growingGenericTypes() {
         generate(GenerateModels.Grow.class);
         generate(GenerateModels.GrowGetterOnly.class);
+        assertTrue(PrebakedCodecGenerator.generate(JsonMapper.builder().build(),
+                List.of(GenerateModels.GrowGetterOnly.class)).unaccelerated().stream()
+                .anyMatch(u -> !u.isFailure() && u.reason().endsWith("to walk it")));
         assertEquals(Set.of(GenerateModels.Grow.class), skipped.keySet());
         String grow = skipped.get(GenerateModels.Grow.class);
         assertTrue(grow.startsWith("no DESERIALIZER codec for " + GenerateModels.Grow.class.getName()
                 + ": failed: ") && !grow.contains("; "), grow);
+    }
+
+    public static class Box<T> {
+        public T value;
+    }
+
+    public static class HasDeep {
+        public Box<Box<Box<Box<Box<Box<Box<Box<Box<Reached>>>>>>>>> deep;
+    }
+
+    // A type too deep to walk is reported, unless it is given too, before or after.
+    @Test
+    public void tooDeepUnlessGiven() throws Exception {
+        Type deep = HasDeep.class.getField("deep").getGenericType();
+        for (List<Type> types : List.of(List.<Type>of(HasDeep.class),
+                List.of(HasDeep.class, deep), List.of(deep, HasDeep.class))) {
+            assertEquals(types.size() == 1, PrebakedCodecGenerator.generate(
+                    JsonMapper.builder().build(), types).unaccelerated().stream()
+                    .anyMatch(u -> u.root() == HasDeep.class && !u.isFailure()
+                            && u.reason().endsWith("to walk it")), types.toString());
+        }
     }
 
     // A type whose walk grows in breadth: the walk stops after a count of

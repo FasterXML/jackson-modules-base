@@ -17,10 +17,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
-import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 
 import blackbird.jpms.test.closed.Closed;
 
@@ -65,8 +65,8 @@ public class JpmsPrebakedTest
     }
 
     private static void bake(Path dir, List<Class<?>> beans) throws Exception {
-        StaticCodecGenerator.Result r = StaticCodecGenerator.generate(JsonMapper.builder().build(),
-                beans, (type, why) -> fail(type + ": " + why));
+        PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(JsonMapper.builder().build(),
+                beans);
         for (Map.Entry<String, byte[]> f : r.files().entrySet()) {
             Path p = dir.resolve(f.getKey());
             Files.createDirectories(p.getParent());
@@ -78,7 +78,7 @@ public class JpmsPrebakedTest
         return BLACKBIRD.isExported(INTERNAL, loader.getUnnamedModule());
     }
 
-    private static void assertSameAsPlain(BlackbirdModule module, List<Class<?>> beans) {
+    private static void assertSameAsPlain(PrebakedBlackbirdModule module, List<Class<?>> beans) {
         ObjectMapper prebaked = JsonMapper.builder().addModule(module).build();
         ObjectMapper plain = JsonMapper.builder().build();
         for (Class<?> bean : beans) {
@@ -104,17 +104,17 @@ public class JpmsPrebakedTest
             assertSame(loader.getUnnamedModule(), copy.getModule());
             List<Class<?>> beans = List.of(copy);
             bake(dir, beans);
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             assertFalse(exported(loader));
             assertFalse(exported(parent));
             assertSameAsPlain(module, beans);
             assertTrue(exported(loader));
             assertFalse(exported(parent));
             String open = Open.class.getName();
-            assertEquals(List.of(new Lookup(open, Direction.SERIALIZER, true),
-                    new Lookup(open, Direction.DESERIALIZER, true)),
+            assertEquals(List.of(open + " SERIALIZER found",
+                    open + " DESERIALIZER found"),
                     module.prebakedCodecs().lookups().stream()
-                            .filter(l -> l.beanClassName().equals(open)).toList());
+                            .filter(l -> l.beanClassName().equals(open)).map(Lookup::toString).toList());
         }
     }
 
@@ -124,13 +124,14 @@ public class JpmsPrebakedTest
     public void beanOfAPackageOpenedOnlyToDatabind() throws Exception {
         assertTrue(Closed.class.getModule().isNamed());
         assertFalse(Closed.class.getModule().isExported(Closed.class.getPackageName()));
-        assertEquals(2, StaticCodecGenerator.generate(JsonMapper.builder().build(),
-                List.of(Closed.class), (type, why) -> fail(type + ": " + why)).files().size());
-        BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+        assertEquals(2, PrebakedCodecGenerator.generate(JsonMapper.builder().build(),
+                List.of(Closed.class)).files().size());
+        PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
         assertSameAsPlain(module, List.of(Closed.class));
         String closed = Closed.class.getName();
-        assertEquals(List.of(new Lookup(closed, Direction.SERIALIZER, false),
-                new Lookup(closed, Direction.DESERIALIZER, false)), module.prebakedCodecs().lookups());
+        assertEquals(List.of(closed + " SERIALIZER not found",
+                closed + " DESERIALIZER not found"),
+                module.prebakedCodecs().lookups().stream().map(Lookup::toString).toList());
     }
 
     // Reading a module back from a JDK stream exports nothing, to the
@@ -149,9 +150,9 @@ public class JpmsPrebakedTest
         try (URLClassLoader parent = new URLClassLoader(new URL[0], getClass().getClassLoader());
                 URLClassLoader context = new URLClassLoader(new URL[] { dir.toUri().toURL() }, parent)) {
             t.setContextClassLoader(context);
-            BlackbirdModule module;
+            PrebakedBlackbirdModule module;
             try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
-                module = (BlackbirdModule) in.readObject();
+                module = (PrebakedBlackbirdModule) in.readObject();
             }
             assertFalse(exported(context));
             assertFalse(exported(parent));

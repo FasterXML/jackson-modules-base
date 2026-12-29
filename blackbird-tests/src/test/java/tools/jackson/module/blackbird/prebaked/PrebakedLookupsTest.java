@@ -1,6 +1,10 @@
 package tools.jackson.module.blackbird.prebaked;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.lang.ref.WeakReference;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
@@ -10,17 +14,19 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.annotation.JsonSerialize;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.ser.std.ToStringSerializer;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs;
 import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 import tools.jackson.module.blackbird.testutil.Prebake;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -48,7 +54,7 @@ public class PrebakedLookupsTest
     Path dir;
 
     // Codecs of Good, baked into dir.
-    private StaticCodecGenerator.Result bake() throws Exception {
+    private PrebakedCodecGenerator.Result bake() throws Exception {
         return Prebake.write(dir, JsonMapper.builder().build(), List.of(GenerateModels.Good.class));
     }
 
@@ -64,7 +70,7 @@ public class PrebakedLookupsTest
     public void foundAndNotFound() throws Exception {
         bake();
         try (URLClassLoader owner = Prebake.owner(dir)) {
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             PrebakedCodecs codecs = module.prebakedCodecs();
             ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
 
@@ -93,7 +99,7 @@ public class PrebakedLookupsTest
     public void beanInsideNestedContainersServedByShippedCodecs() throws Exception {
         Prebake.write(dir, JsonMapper.builder().build(), List.of(Deep.class));
         try (URLClassLoader owner = Prebake.owner(dir)) {
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
             assertEquals("{\"deep\":[[[[[[[[{\"v\":0}]]]]]]]]}", mapper.writeValueAsString(
                     Prebake.in(owner, Deep.class).getConstructor().newInstance()));
@@ -112,7 +118,7 @@ public class PrebakedLookupsTest
     public void beanInsideReferenceTypeServedByShippedCodecs() throws Exception {
         Prebake.write(dir, JsonMapper.builder().build(), List.of(Ref.class));
         try (URLClassLoader owner = Prebake.owner(dir)) {
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
             assertEquals("{\"leaf\":{\"v\":0}}", mapper.writeValueAsString(
                     Prebake.in(owner, Ref.class).getConstructor().newInstance()));
@@ -125,7 +131,7 @@ public class PrebakedLookupsTest
         bake();
         try (URLClassLoader owner = Prebake.owner(dir)) {
             Class<?> bean = Prebake.in(owner, GenerateModels.Good.class);
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             PrebakedCodecs codecs = module.prebakedCodecs();
             ObjectMapper mapper = JsonMapper.builder()
                     .addMixIn(bean, ToStringN.class).addModule(module).build();
@@ -140,7 +146,7 @@ public class PrebakedLookupsTest
     // (the test loader's), so they are not used.
     @Test
     public void classLoaderMismatch() throws Exception {
-        Set<String> codecNames = bake().classNames().keySet();
+        Set<String> codecNames = bake().classNames();
         try (URLClassLoader codecLoader = Prebake.loader(dir)) {
             OwnGoodLoader foreignLoader = new OwnGoodLoader(codecLoader);
             Class<?> foreign = foreignLoader.loadClass(GenerateModels.Good.class.getName());
@@ -148,7 +154,7 @@ public class PrebakedLookupsTest
             for (String codec : codecNames) {
                 assertSame(codecLoader, Class.forName(codec, false, foreignLoader).getClassLoader());
             }
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             PrebakedCodecs codecs = module.prebakedCodecs();
             ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
             Object value = mapper.readValue("{\"n\":4}", foreign);
@@ -167,7 +173,7 @@ public class PrebakedLookupsTest
         try (URLClassLoader owner = Prebake.owner(dir)) {
             Class<?> good = Prebake.in(owner, GenerateModels.Good.class);
             for (boolean discoverFirst : new boolean[] { false, true }) {
-                BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+                PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
                 JsonMapper.Builder b = JsonMapper.builder();
                 ObjectMapper mapper = (discoverFirst ? b.findAndAddModules().addModule(module)
                         : b.addModule(module).findAndAddModules()).build();
@@ -208,7 +214,7 @@ public class PrebakedLookupsTest
     private PrebakedCodecs usedOnce(List<WeakReference<ClassLoader>> loader) throws Exception {
         try (URLClassLoader owner = Prebake.owner(dir)) {
             loader.add(new WeakReference<>(owner));
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
             mapper.writeValueAsString(mapper.readValue("{\"n\":3}",
                     Prebake.in(owner, GenerateModels.Good.class)));
@@ -216,9 +222,40 @@ public class PrebakedLookupsTest
         }
     }
 
+    // failOnMissingCodec(): a missing codec stops the use of the bean, also
+    // in a module read back from a JDK stream; a type that Blackbird does not
+    // support does not.
     @Test
-    public void hiddenModuleHasNoPrebakedCodecs() {
-        assertNull(new BlackbirdModule().prebakedCodecs());
+    public void failOnMissingCodec() throws Exception {
+        bake();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+            out.writeObject(BlackbirdModule.withPrebakedCodecs().failOnMissingCodec());
+        }
+        PrebakedBlackbirdModule readBack;
+        try (ObjectInputStream in = new ObjectInputStream(
+                new ByteArrayInputStream(bytes.toByteArray()))) {
+            readBack = (PrebakedBlackbirdModule) in.readObject();
+        }
+        for (PrebakedBlackbirdModule module : List.of(
+                BlackbirdModule.withPrebakedCodecs().failOnMissingCodec(), readBack)) {
+            try (URLClassLoader owner = Prebake.owner(dir)) {
+                ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
+                Object good = mapper.readValue("{\"n\":3}",
+                        Prebake.in(owner, GenerateModels.Good.class));
+                assertEquals("{\"n\":3}", mapper.writeValueAsString(good));
+                for (Executable use : List.<Executable>of(
+                        () -> mapper.writeValueAsString(new Other()),
+                        () -> mapper.readValue("{\"o\":1}", Other.class))) {
+                    String message = assertThrows(RuntimeException.class, use).getMessage();
+                    assertTrue(message.contains("No usable prebaked ")
+                            && message.contains(Other.class.getName()), message);
+                }
+                assertFalse(found(module.prebakedCodecs(), Other.class, Direction.SERIALIZER));
+                assertEquals("{\"x\":1.0,\"y\":2.0}", mapper.writeValueAsString(
+                        new java.awt.geom.Point2D.Double(1, 2)));
+            }
+        }
     }
 
     // Defines its own GenerateModels$Good; everything else from the parent.

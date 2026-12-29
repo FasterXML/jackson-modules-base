@@ -71,7 +71,8 @@ public class PrebakedReachabilityTest
     @Test
     public void prebakedModuleReachesNoClassDefinition() throws Exception {
         Rta rta = new Rta(blackbirdClasses());
-        rta.reachStatic(BB + "BlackbirdModule", "withPrebakedCodecs", "()L" + BB + "BlackbirdModule;");
+        rta.reachStatic(BB + "BlackbirdModule", "withPrebakedCodecs",
+                "()L" + BB + "PrebakedBlackbirdModule;");
         for (String name : rta.classes.keySet()) {
             if (name.startsWith(BB + "internal/") && !name.endsWith("/DiscoveredBlackbirdModule")
                     && !name.endsWith("/package-info")) {
@@ -101,11 +102,11 @@ public class PrebakedReachabilityTest
     @Test
     public void generatorReachesClassDefinition() throws Exception {
         Rta rta = new Rta(blackbirdClasses());
-        rta.reachStatic(BB + "StaticCodecGenerator", "generate", "(Ltools/jackson/databind/ObjectMapper;"
-                + "Ljava/util/Collection;Ljava/util/function/BiConsumer;)L" + BB + "StaticCodecGenerator$Result;");
+        rta.reachStatic(BB + "PrebakedCodecGenerator", "generate", "(Ltools/jackson/databind/ObjectMapper;"
+                + "Ljava/util/Collection;)L" + BB + "PrebakedCodecGenerator$Result;");
         rta.run();
         String all = String.join("\n", rta.violations);
-        assertTrue(all.contains("call " + BB + "StaticCodecGenerator$CodecLoader.defineClass"), all);
+        assertTrue(all.contains("call " + BB + "PrebakedCodecGenerator$CodecLoader.defineClass"), all);
     }
 
     /**
@@ -116,8 +117,7 @@ public class PrebakedReachabilityTest
      */
     @Test
     public void prebakedModuleLoadsNoClassFileApiClass(@TempDir Path codecs) throws Exception {
-        StaticCodecGenerator.generate(JsonMapper.builder().build(), List.of(Bean.class),
-                (t, why) -> fail(t + ": " + why)).files().forEach((name, bytes) -> {
+        PrebakedCodecGenerator.generate(JsonMapper.builder().build(), List.of(Bean.class)).files().forEach((name, bytes) -> {
                     try {
                         Files.createDirectories(codecs.resolve(name).getParent());
                         Files.write(codecs.resolve(name), bytes);
@@ -139,7 +139,7 @@ public class PrebakedReachabilityTest
 
     public static class Child {
         public static void main(String[] args) throws Exception {
-            BlackbirdModule module = args[0].equals("prebaked")
+            PrebakedBlackbirdModule module = args[0].equals("prebaked")
                     ? BlackbirdModule.withPrebakedCodecs() : null;
             ObjectMapper mapper = (module != null)
                     ? JsonMapper.builder().addModule(module).build()

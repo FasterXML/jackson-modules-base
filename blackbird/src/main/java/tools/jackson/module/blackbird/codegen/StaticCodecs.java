@@ -46,8 +46,30 @@ public interface StaticCodecs
     /** The codec of the plan (an instance of its class), or null: the bean stays stock. */
     Object codec(Plan plan) throws ReflectiveOperationException;
 
-    /** Told of a failure that left the bean stock (only StaticCodecGenerator listens). */
+    // What stays stock, and why: only PrebakedCodecGenerator listens.
+
+    /** Told of a failure that left the bean stock. */
     default void failed(Class<?> beanClass, Direction direction, Throwable failure) { }
+
+    /** Told of a bean that gets no codec. */
+    default void gated(Class<?> beanClass, Direction direction, String reason) { }
+
+    /** Told of a property of a planned codec that is left to the stock one. */
+    default void stockProperty(Class<?> beanClass, Direction direction, String property,
+            String reason) { }
+
+    /**
+     * Thrown by a source of codecs in place of a miss, to stop databind from
+     * the use of the stock (de)serializer.
+     */
+    final class MissingCodecException extends IllegalStateException
+    {
+        private static final long serialVersionUID = 1L;
+
+        public MissingCodecException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
 
     /** False in HIDDEN linkage. */
     default boolean linksStatically() {

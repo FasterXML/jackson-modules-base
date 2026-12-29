@@ -66,21 +66,22 @@ public final class ReaderCodegen
     // GeneratedBuilderBase; in STATIC linkage, any bean deserializer).
     // link: STATIC linkage's store, in place of handle. required: in record
     // mode, the stock property's isRequired(), which the record emitter reads;
-    // false otherwise.
+    // false otherwise. reason: why the kind is STOCK; for a report only.
     public record GenProp(String name, Kind kind, SettableBeanProperty stock,
             Class<?> type, ValueDeserializer<?> child, MethodHandle handle, Link link,
-            boolean required) {
-        public GenProp(String name, Kind kind, SettableBeanProperty stock) {
-            this(name, kind, stock, null, null, null, null);
+            boolean required, String reason) {
+        public static GenProp stock(SettableBeanProperty prop, String reason) {
+            return new GenProp(prop.getName(), Kind.STOCK, prop, null, null, null, null, false,
+                    reason);
         }
 
         public GenProp(String name, Kind kind, SettableBeanProperty stock, Class<?> type,
                 ValueDeserializer<?> child, MethodHandle handle, Link link) {
-            this(name, kind, stock, type, child, handle, link, false);
+            this(name, kind, stock, type, child, handle, link, false, null);
         }
 
         GenProp asStock() {
-            return new GenProp(name, Kind.STOCK, stock, type, null, null, null, required);
+            return new GenProp(name, Kind.STOCK, stock, type, null, null, null, required, reason);
         }
     }
 
@@ -308,6 +309,9 @@ public final class ReaderCodegen
             if (gp.child() != null) {
                 childName[i] = WriterCodegen.field(fieldNames, fieldTypes, data, "c" + i,
                         ValueDeserializer.class, gp.child());
+            }
+            if (gp.reason() != null) {
+                codecs.stockProperty(beanClass, Direction.DESERIALIZER, gp.name(), gp.reason());
             }
             arms.append('|').append(i).append(':').append(gp.kind());
             if (mode == Mode.RECORD) {

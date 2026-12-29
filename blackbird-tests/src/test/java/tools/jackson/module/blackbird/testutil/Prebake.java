@@ -6,16 +6,19 @@ import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
 
 import tools.jackson.databind.ObjectMapper;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator.Unaccelerated;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * The production path in a test: StaticCodecGenerator.generate, its files
+ * The production path in a test: PrebakedCodecGenerator.generate, its files
  * written to a directory, and BlackbirdModule.withPrebakedCodecs() on beans
  * of a loader that defines those files too (owner).
  */
@@ -23,11 +26,20 @@ public final class Prebake
 {
     private Prebake() { }
 
+    /** Generates the codecs of the types; tells failures of what failed under which root. */
+    public static PrebakedCodecGenerator.Result generate(ObjectMapper mapper,
+            Collection<? extends Type> types, BiConsumer<Type, String> failures) {
+        PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(mapper, types);
+        r.unaccelerated().stream().filter(Unaccelerated::isFailure)
+                .forEach(u -> failures.accept(u.root(), u.toString()));
+        return r;
+    }
+
     /** Generates and writes the codecs of the types; fails if one is skipped. */
-    public static StaticCodecGenerator.Result write(Path dir, ObjectMapper mapper,
+    public static PrebakedCodecGenerator.Result write(Path dir, ObjectMapper mapper,
             Collection<? extends Type> types) throws Exception {
         Map<Type, String> skipped = new TreeMap<>((a, b) -> a.getTypeName().compareTo(b.getTypeName()));
-        StaticCodecGenerator.Result r = StaticCodecGenerator.generate(mapper, types, skipped::put);
+        PrebakedCodecGenerator.Result r = generate(mapper, types, skipped::put);
         assertEquals(Map.of(), skipped, "skipped types");
         assertEquals(r.files().size(), r.classNames().size(), "one file per class");
         for (Map.Entry<String, byte[]> f : r.files().entrySet()) {
@@ -36,6 +48,12 @@ public final class Prebake
             Files.write(p, f.getValue());
         }
         return r;
+    }
+
+    /** The bean of each codec class, by the names of the codec classes. */
+    public static List<String> beans(PrebakedCodecGenerator.Result r) {
+        return r.classNames().stream().map(
+                n -> n.replaceFirst("BB(Reader|Writer)_(.*)_[0-9a-f]{32}$", "$2")).toList();
     }
 
     /** A loader over dir, delegating to the test classes' loader: it sees the codecs, not the beans. */

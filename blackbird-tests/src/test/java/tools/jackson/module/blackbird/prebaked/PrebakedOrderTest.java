@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
@@ -42,7 +43,7 @@ public class PrebakedOrderTest
         ObjectMapper plain = JsonMapper.builder().build();
         try (URLClassLoader owner = Prebake.owner(dir)) {
             for (List<Class<?>> order : CycleModels.permutations(beans)) {
-                BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+                PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
                 ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
                 for (Class<?> bean : order) {
                     String json = CycleModels.json(bean);

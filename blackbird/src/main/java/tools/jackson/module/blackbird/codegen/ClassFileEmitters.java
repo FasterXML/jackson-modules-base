@@ -3,6 +3,7 @@ package tools.jackson.module.blackbird.codegen;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -86,16 +87,45 @@ public final class ClassFileEmitters
         return null;
     }
 
-    // The class of a STATIC plan, or null over MAX_METHOD_BYTES. Only
-    // StaticCodecGenerator and tests call it: no run-time path reaches it.
-    public static byte[] emit(StaticCodecs.Plan plan) {
-        Emitted<?> emitted = (plan.emitted() instanceof ReaderCodegen.Plan reader)
-                ? emit(reader) : emit((WriterCodegen.Plan) plan.emitted());
-        if (emitted == null) {
-            return null;
+    /**
+     * The class of a STATIC plan, and the names of the properties that it
+     * leaves to stock, against the plan, for its size.
+     */
+    public record StaticClass(byte[] bytes, List<String> leftToStock) {}
+
+    // Null over MAX_METHOD_BYTES. Only PrebakedCodecGenerator and tests call
+    // it: no run-time path reaches it.
+    public static StaticClass emit(StaticCodecs.Plan plan) {
+        byte[] bytes;
+        List<String> leftToStock = new ArrayList<>();
+        if (plan.emitted() instanceof ReaderCodegen.Plan planned) {
+            Emitted<ReaderCodegen.Plan> emitted = emit(planned);
+            if (emitted == null) {
+                return null;
+            }
+            bytes = emitted.bytes();
+            for (int i = 0; i < planned.props().size(); i++) {
+                ReaderCodegen.GenProp p = planned.props().get(i);
+                if (p.kind() != emitted.plan().props().get(i).kind()) {
+                    leftToStock.add(p.name());
+                }
+            }
+        } else {
+            WriterCodegen.Plan planned = (WriterCodegen.Plan) plan.emitted();
+            Emitted<WriterCodegen.Plan> emitted = emit(planned);
+            if (emitted == null) {
+                return null;
+            }
+            bytes = emitted.bytes();
+            for (int i = 0; i < planned.props().size(); i++) {
+                WriterCodegen.GenWProp p = planned.props().get(i);
+                if (p.kind() != emitted.plan().props().get(i).kind()) {
+                    leftToStock.add(p.stock().getName());
+                }
+            }
         }
-        CodegenDump.dump(plan.className(), emitted.bytes());
-        return emitted.bytes();
+        CodegenDump.dump(plan.className(), bytes);
+        return new StaticClass(bytes, leftToStock);
     }
 
     private static byte[] invoke(MethodHandle emitter, Object... args) {

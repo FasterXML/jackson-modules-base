@@ -26,7 +26,8 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.module.SimpleModule;
 import tools.jackson.databind.ser.PropertyWriter;
 import tools.jackson.databind.ser.ValueSerializerModifier;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.testutil.Prebake;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -37,12 +38,12 @@ public class PrebakedDeterminismTest
     public void shuffledTypesGiveIdenticalFiles() {
         List<Class<?>> types = new ArrayList<>(CycleModels.TYPES);
         types.add(GenerateModels.Good.class);
-        StaticCodecGenerator.Result first = generate(types);
+        PrebakedCodecGenerator.Result first = generate(types);
         assertFalse(first.files().isEmpty());
         Random random = new Random(42);
         for (int i = 0; i < 20; i++) {
             Collections.shuffle(types, random);
-            StaticCodecGenerator.Result r = generate(types);
+            PrebakedCodecGenerator.Result r = generate(types);
             assertEquals(first.classNames(), r.classNames(), types.toString());
             assertEquals(first.files().keySet(), r.files().keySet(), types.toString());
             for (Map.Entry<String, byte[]> f : first.files().entrySet()) {
@@ -91,14 +92,14 @@ public class PrebakedDeterminismTest
     public void failingRootGivesIdenticalFilesInEitherOrder() {
         Map<Type, String> skipped1 = new HashMap<>();
         Map<Type, String> skipped2 = new HashMap<>();
-        StaticCodecGenerator.Result r1 = StaticCodecGenerator.generate(JsonMapper.builder().build(),
+        PrebakedCodecGenerator.Result r1 = Prebake.generate(JsonMapper.builder().build(),
                 List.of(Bad.class, Parent.class), skipped1::put);
-        StaticCodecGenerator.Result r2 = StaticCodecGenerator.generate(JsonMapper.builder().build(),
+        PrebakedCodecGenerator.Result r2 = Prebake.generate(JsonMapper.builder().build(),
                 List.of(Parent.class, Bad.class), skipped2::put);
         assertEquals(Set.of(Bad.class), skipped1.keySet());
         assertEquals(skipped1, skipped2);
         assertEquals(r1.classNames(), r2.classNames());
-        assertTrue(r1.classNames().containsValue(Leaf.class.getName()), r1.classNames().toString());
+        assertTrue(Prebake.beans(r1).contains(Leaf.class.getName()), r1.classNames().toString());
     }
 
     public static class FailsAsRoot {
@@ -158,18 +159,18 @@ public class PrebakedDeterminismTest
                 })).build();
         Map<Type, String> skipped1 = new HashMap<>();
         Map<Type, String> skipped2 = new HashMap<>();
-        StaticCodecGenerator.Result r1 = StaticCodecGenerator.generate(mapper,
+        PrebakedCodecGenerator.Result r1 = Prebake.generate(mapper,
                 List.of(FailsAsRoot.class, FailsAsRootParent.class), skipped1::put);
-        StaticCodecGenerator.Result r2 = StaticCodecGenerator.generate(mapper,
+        PrebakedCodecGenerator.Result r2 = Prebake.generate(mapper,
                 List.of(FailsAsRootParent.class, FailsAsRoot.class), skipped2::put);
         assertEquals(Set.of(FailsAsRoot.class), skipped1.keySet());
         assertEquals(skipped1, skipped2);
         assertEquals(r1.classNames(), r2.classNames());
-        assertTrue(r1.classNames().containsValue(Leaf.class.getName()), r1.classNames().toString());
+        assertTrue(Prebake.beans(r1).contains(Leaf.class.getName()), r1.classNames().toString());
     }
 
-    private static StaticCodecGenerator.Result generate(List<Class<?>> types) {
-        return StaticCodecGenerator.generate(JsonMapper.builder().build(), types,
+    private static PrebakedCodecGenerator.Result generate(List<Class<?>> types) {
+        return Prebake.generate(JsonMapper.builder().build(), types,
                 (t, reason) -> fail(t + ": " + reason));
     }
 }

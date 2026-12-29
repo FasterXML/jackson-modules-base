@@ -13,6 +13,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.deser.jdk.StringDeserializer;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
 import tools.jackson.module.blackbird.testutil.Prebake;
@@ -73,7 +74,7 @@ public class PrebakedEligibilityTest
             Class<?> named = Prebake.in(owner, Named.class), person = Prebake.in(owner, Person.class);
             Class<?> kotlinLike = Prebake.in(owner, GenerateModels.KotlinLike.class);
             Class<?> intStringDeser = Prebake.in(owner, IntStringDeser.class);
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             ObjectMapper plain = JsonMapper.builder().build();
             ObjectMapper bb = JsonMapper.builder().addModule(module).build();
             Thread thread = new Thread("t");

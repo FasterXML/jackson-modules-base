@@ -20,9 +20,10 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonPOJOBuilder;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 import tools.jackson.module.blackbird.internal.ValueWriter;
 import tools.jackson.module.blackbird.testutil.Prebake;
 import tools.jackson.module.blackbird.testutil.Prebake.ChildFirstLoader;
@@ -204,14 +205,11 @@ public class PrebakedLoaderTest
             Class<?> bean = loader.loadClass(KidGetterBean.class.getName());
             assertNotSame(KidGetterBean.class, bean);
             List<String> reasons = new ArrayList<>();
-            StaticCodecGenerator.Result r = StaticCodecGenerator.generate(
+            PrebakedCodecGenerator.Result r = Prebake.generate(
                     JsonMapper.builder().build(), List.of(bean), (t, why) -> reasons.add(why));
             assertEquals(List.of(), reasons);
-            List<String> writers = r.classNames().entrySet().stream()
-                    .filter(e -> e.getKey().contains(".BBWriter_")).map(Map.Entry::getValue)
-                    .toList();
-            assertEquals(Set.of(bean.getName(), Kid.class.getName()), Set.copyOf(writers),
-                    r.classNames().toString());
+            assertEquals(Set.of(bean.getName(), Kid.class.getName()),
+                    Set.copyOf(Prebake.beans(r)));
             assertEquals(r.classNames().size(), r.files().size());
         }
     }
@@ -230,7 +228,7 @@ public class PrebakedLoaderTest
     // Writes and reads a Bean of beans; as plain Jackson does, and the lookups.
     private static List<Lookup> run(ClassLoader beans) throws Exception {
         Class<?> bean = Prebake.in(beans, Bean.class);
-        BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+        PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
         ObjectMapper plain = JsonMapper.builder().build();
         ObjectMapper bb = JsonMapper.builder().addModule(module).build();
         Object b = plain.readValue("{\"x\":1,\"y\":2}", bean);

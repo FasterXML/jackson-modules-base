@@ -20,9 +20,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -91,9 +92,8 @@ public class JpmsPrebakedModulesTest
         }
         ModuleLayer build = layer(dir, names);
         for (String name : names) {
-            StaticCodecGenerator.Result r = StaticCodecGenerator.generate(
-                    JsonMapper.builder().build(), List.of(item(build, name)),
-                    (type, why) -> fail(type + ": " + why));
+            PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(
+                    JsonMapper.builder().build(), List.of(item(build, name)));
             assertEquals(2, r.files().size(), r.files().keySet().toString());
             for (Map.Entry<String, byte[]> f : r.files().entrySet()) {
                 assertTrue(f.getKey().startsWith(name.replace('.', '/') + "/beans/"), f.getKey());
@@ -101,7 +101,7 @@ public class JpmsPrebakedModulesTest
             }
         }
         ModuleLayer app = layer(dir, names);
-        BlackbirdModule blackbird = BlackbirdModule.withPrebakedCodecs();
+        PrebakedBlackbirdModule blackbird = BlackbirdModule.withPrebakedCodecs();
         ObjectMapper mapper = JsonMapper.builder().addModule(blackbird).build();
         for (String name : names) {
             Object value = mapper.readValue(JSON, item(app, name));

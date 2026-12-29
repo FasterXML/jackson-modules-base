@@ -14,9 +14,10 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 import tools.jackson.module.blackbird.testutil.Prebake;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -74,9 +75,9 @@ public class PrebakedNonPublicTest
     public void sameOutputAsPlain() throws Exception {
         List<Class<?>> types = List.of(BySetter.class, ByField.class, ByCtor.class,
                 PrivateField.class);
-        StaticCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(), types);
+        PrebakedCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(), types);
         try (URLClassLoader owner = Prebake.owner(dir)) {
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
             ObjectMapper plain = JsonMapper.builder().build();
             ObjectMapper bb = JsonMapper.builder().addModule(module).build();
             String json = "{\"h\":{\"v\":3},\"n\":4}";
@@ -90,7 +91,8 @@ public class PrebakedNonPublicTest
             }
             // Both codecs of every class are generated, and found.
             Set<String> generated = new TreeSet<>();
-            r.classNames().forEach((codec, bean) -> generated.add(bean
+            r.classNames().forEach(codec -> generated.add(
+                    codec.replaceFirst("BB(Reader|Writer)_(.*)_[0-9a-f]{32}$", "$2")
                     + (codec.contains(".BBWriter_") ? " SERIALIZER" : " DESERIALIZER")));
             Set<String> found = new TreeSet<>();
             module.prebakedCodecs().lookups().stream().filter(Lookup::found)

@@ -8,8 +8,9 @@ import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.deser.bean.BeanDeserializerBase;
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
-import tools.jackson.module.blackbird.codegen.StaticCodecs;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
+import tools.jackson.module.blackbird.codegen.StaticCodecs;
 
 /**
  * The builder-based counterpart of {@link BBReaderPlaceholder}: a copy of
@@ -48,6 +49,8 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
         ValueDeserializer<Object> codec = null;
         if (_buildMethod == null) {
             CodegenDebug.log("reader gate: builder without build method");
+            _staticCodecs.gated(handledType(), Direction.DESERIALIZER,
+                    "builder without build method");
         } else {
             codec = BBReaderFactory.tryGenerate(new BBReaderFactory.Source(this, _anySetter,
                     _injectables != null, _beanProperties, _propertyBasedCreator,

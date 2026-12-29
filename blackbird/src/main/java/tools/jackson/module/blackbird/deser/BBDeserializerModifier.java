@@ -7,8 +7,10 @@ import tools.jackson.databind.DeserializationConfig;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.deser.ValueDeserializerModifier;
 import tools.jackson.databind.deser.bean.BeanDeserializer;
+import tools.jackson.databind.deser.bean.BeanDeserializerBase;
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
 import tools.jackson.databind.introspect.BeanPropertyDefinition;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
@@ -51,6 +53,7 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
             return doModify(config, beanDescRef, deserializer);
         } catch (RuntimeException | LinkageError e) {
             CodegenFallbacks.gateFailure(beanDescRef.getBeanClass(), e);
+            _staticCodecs.failed(beanDescRef.getBeanClass(), Direction.DESERIALIZER, e);
             return deserializer;
         }
     }
@@ -60,7 +63,10 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
     {
         if (deserializer.getClass() != BeanDeserializer.class
                 && deserializer.getClass() != BuilderBasedDeserializer.class) {
-            return skip(beanDescRef, deserializer, "not a stock bean deserializer");
+            // Databind asks for every type: only a bean loses acceleration here.
+            return (deserializer instanceof BeanDeserializerBase)
+                    ? skip(beanDescRef, deserializer, deserializer.getClass().getName())
+                    : deserializer;
         }
         if (Boolean.TRUE.equals(config.getDefaultMergeable())) {
             return skip(beanDescRef, deserializer, "mapper default mergeable");
@@ -107,9 +113,10 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
                 _staticCodecs);
     }
 
-    private static ValueDeserializer<?> skip(BeanDescription.Supplier beanDescRef,
+    private ValueDeserializer<?> skip(BeanDescription.Supplier beanDescRef,
             ValueDeserializer<?> deserializer, String reason) {
         CodegenDebug.logSkip("reader", beanDescRef.getBeanClass(), reason);
+        _staticCodecs.gated(beanDescRef.getBeanClass(), Direction.DESERIALIZER, reason);
         return deserializer;
     }
 }

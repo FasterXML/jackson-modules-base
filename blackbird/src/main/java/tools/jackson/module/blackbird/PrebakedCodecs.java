@@ -10,15 +10,14 @@ import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 
 /**
- * The codecs of a module from {@link BlackbirdModule#withPrebakedCodecs()},
- * and the record of their use. A bean's codec is the class its plan names,
- * loaded through the bean's class loader (Blackbird's for a class of the
- * JDK); one that is missing, fails to load or initialize, does not extend
+ * The record of the codecs that a {@link PrebakedBlackbirdModule} looked up.
+ * A bean's codec is the class its plan names, in the bean's package and class
+ * loader. One that is missing, fails to load or initialize, does not extend
  * its codec base class, or links a class its loader resolves to another one
- * (not checked in a native image) is not found (the bean stays stock). A
- * {@link VirtualMachineError}, also one from the codec's constructor, is
- * handled as for a codec generated at run time: a {@link StackOverflowError}
- * leaves the bean stock, another is rethrown.
+ * (not checked in a native image) is not found. A {@link VirtualMachineError},
+ * also one from the codec's constructor, is handled as for a codec generated at
+ * run time: a {@link StackOverflowError} leaves the bean stock, another is
+ * rethrown.
  *
  * @since 3.4
  */
@@ -29,51 +28,100 @@ public final class PrebakedCodecs
 
     /**
      * One lookup, made when databind creates the (de)serializer of a bean (or
-     * builder) class, not per value. {@code found}: a shipped codec class for
-     * it loaded and its instance was returned in place of the stock one;
-     * databind may still adapt or replace it for a property (for example
-     * {@code @JsonFormat(shape = ARRAY)}).
+     * builder) class, not per value.
      */
-    public record Lookup(String beanClassName, Direction direction, boolean found) {}
+    public static final class Lookup
+    {
+        private final String _beanClassName;
+        private final Direction _direction;
+        private final boolean _found;
+
+        private Lookup(String beanClassName, Direction direction, boolean found) {
+            _beanClassName = beanClassName;
+            _direction = direction;
+            _found = found;
+        }
+
+        public String beanClassName() {
+            return _beanClassName;
+        }
+
+        public Direction direction() {
+            return _direction;
+        }
+
+        /**
+         * Whether a shipped codec class for the bean loaded and its instance
+         * took the place of the stock (de)serializer. Databind may still adapt
+         * or replace it for a property (for example
+         * {@code @JsonFormat(shape = ARRAY)}).
+         */
+        public boolean found() {
+            return _found;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Lookup l && _found == l._found && _direction == l._direction
+                    && _beanClassName.equals(l._beanClassName);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * _beanClassName.hashCode() + 2 * _direction.ordinal() + (_found ? 1 : 0);
+        }
+
+        @Override
+        public String toString() {
+            return _beanClassName + " " + _direction + (_found ? " found" : " not found");
+        }
+    }
 
     private final Set<Lookup> _lookups = ConcurrentHashMap.newKeySet();
 
     PrebakedCodecs() { }
 
-    // Records every lookup here, by name: the report keeps no class or loader.
-    StaticCodecs recording(StaticCodecs source) {
+    // The shipped codecs, through the bean's class loader. Every lookup is
+    // recorded here, by name: the report keeps no class or loader. Any failure
+    // but the JVM's own is a miss, or, with failOnMissing, an exception; the
+    // JVM's own go to the factories' tryGenerate, as from a codec generated at
+    // run time.
+    StaticCodecs shipped(boolean failOnMissing) {
         return plan -> {
-            Object codec = source.codec(plan);
+            Object codec = null;
+            Throwable failure = null;
+            try {
+                codec = lookUp(plan);
+            } catch (VirtualMachineError e) {
+                throw e;
+            } catch (Throwable e) {
+                failure = e;
+                CodegenDebug.log(() -> plan.direction() + " no prebaked codec "
+                        + plan.className() + ": " + e);
+            }
             _lookups.add(new Lookup(plan.beanClass().getName(), plan.direction(), codec != null));
+            if (codec == null && failOnMissing) {
+                throw new StaticCodecs.MissingCodecException("No usable prebaked "
+                        + plan.direction() + " codec " + plan.className() + " for "
+                        + plan.beanClass().getName() + ". Generate it with PrebakedCodecGenerator,"
+                        + " from a mapper with the configuration of this one, and ship it"
+                        + " with the bean.", failure);
+            }
             return codec;
         };
     }
 
-    // The shipped codecs, through the bean's class loader. Any failure but the JVM's own is a miss; those go to the factories'
-    // tryGenerate, as from a codec generated at run time.
-    static StaticCodecs shipped() {
-        return plan -> {
-            try {
-                Class<?> bean = plan.beanClass();
-                exportInternal(bean.getModule());
-                Class<?> codec = Class.forName(plan.className(), false, bean.getClassLoader());
-                // Package-private access needs the bean's own loader.
-                if (codec.getClassLoader() != bean.getClassLoader()
-                        && !NativeImageUtil.isInNativeImage()) {
-                    CodegenDebug.log(() -> plan.direction() + " prebaked codec "
-                            + plan.className() + " is of another class loader than the bean");
-                    return null;
-                }
-                return plan.instantiate(codec);
-            } catch (Throwable e) {
-                if (e instanceof VirtualMachineError vme) {
-                    throw vme;
-                }
-                CodegenDebug.log(() -> plan.direction() + " no prebaked codec "
-                        + plan.className() + ": " + e);
-                return null;
-            }
-        };
+    private static Object lookUp(StaticCodecs.Plan plan) throws ReflectiveOperationException {
+        Class<?> bean = plan.beanClass();
+        exportInternal(bean.getModule());
+        Class<?> codec = Class.forName(plan.className(), false, bean.getClassLoader());
+        // Package-private access needs the bean's own loader.
+        if (codec.getClassLoader() != bean.getClassLoader() && !NativeImageUtil.isInNativeImage()) {
+            CodegenDebug.log(() -> plan.direction() + " prebaked codec " + plan.className()
+                    + " is of another class loader than the bean");
+            return null;
+        }
+        return plan.instantiate(codec);
     }
 
     // On the module path, a codec class, in the bean's module, extends a class

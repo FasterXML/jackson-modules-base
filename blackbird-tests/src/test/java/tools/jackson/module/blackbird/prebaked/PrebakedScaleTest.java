@@ -13,15 +13,18 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
-import tools.jackson.module.blackbird.StaticCodecGenerator;
+import tools.jackson.module.blackbird.testutil.Prebake;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static tools.jackson.module.blackbird.testutil.Outcomes.attempt;
@@ -83,7 +86,7 @@ public class PrebakedScaleTest
         for (String name : names) {
             types.add(Class.forName(name, false, beans));
         }
-        StaticCodecGenerator.Result r = StaticCodecGenerator.generate(JsonMapper.builder().build(),
+        PrebakedCodecGenerator.Result r = Prebake.generate(JsonMapper.builder().build(),
                 types, (t, reason) -> fail(t + ": " + reason));
         assertEquals(2 * n, r.classNames().size());
         assertEquals(2 * n, r.files().size());
@@ -96,7 +99,7 @@ public class PrebakedScaleTest
     @Test
     public void tooManyProperties() throws Exception {
         List<String> reasons = new ArrayList<>();
-        assertEquals(Map.of(), wide("scale.gen.Many", 400, 20, reasons).classNames());
+        assertEquals(Set.of(), wide("scale.gen.Many", 400, 20, reasons).classNames());
         assertEquals(List.of(
                 "no SERIALIZER codec for scale.gen.Many: a method over the size limit",
                 "no DESERIALIZER codec for scale.gen.Many: a method over the size limit"), reasons);
@@ -106,13 +109,13 @@ public class PrebakedScaleTest
     @Test
     public void farTooManyProperties() throws Exception {
         List<String> reasons = new ArrayList<>();
-        assertEquals(Map.of(), wide("scale.gen.Huge", 4000, 6, reasons).classNames());
+        assertEquals(Set.of(), wide("scale.gen.Huge", 4000, 6, reasons).classNames());
         assertEquals(List.of(
                 "no SERIALIZER codec for scale.gen.Huge: a method over the size limit",
                 "no DESERIALIZER codec for scale.gen.Huge: a method over the size limit"), reasons);
     }
 
-    private static StaticCodecGenerator.Result wide(String name, int count, int nameLength,
+    private static PrebakedCodecGenerator.Result wide(String name, int count, int nameLength,
             List<String> reasons) throws Exception {
         List<String> fields = new ArrayList<>();
         for (int i = 0; i < count; i++) {
@@ -121,7 +124,7 @@ public class PrebakedScaleTest
         BytesLoader beans = new BytesLoader("scale-wide", PrebakedScaleTest.class.getClassLoader());
         beans.add(name, bean(name, fields, "s"));
         Class<?> wide = Class.forName(name, false, beans);
-        StaticCodecGenerator.Result r = StaticCodecGenerator.generate(JsonMapper.builder().build(),
+        PrebakedCodecGenerator.Result r = Prebake.generate(JsonMapper.builder().build(),
                 List.of(wide), (t, reason) -> reasons.add(reason));
         StringBuilder json = new StringBuilder("{\"s\":\"x\"");
         for (int i = 0; i < fields.size(); i++) {
@@ -147,7 +150,7 @@ public class PrebakedScaleTest
             beans.add(name, bean(name, List.of("a"), "s"));
             types.add(Class.forName(name, false, beans));
         }
-        StaticCodecGenerator.Result r = StaticCodecGenerator.generate(JsonMapper.builder().build(),
+        PrebakedCodecGenerator.Result r = Prebake.generate(JsonMapper.builder().build(),
                 types, (t, reason) -> fail(t + ": " + reason));
         assertEquals(2 * names.size(), r.files().size());
         for (Map.Entry<String, byte[]> f : r.files().entrySet()) {
@@ -164,15 +167,15 @@ public class PrebakedScaleTest
 
     // The generated classes defined by the beans' loader too; each type read
     // and written as plain Jackson does, with both codecs used.
-    private static void assertRun(BytesLoader beans, StaticCodecGenerator.Result r,
+    private static void assertRun(BytesLoader beans, PrebakedCodecGenerator.Result r,
             List<Type> sample, String json) {
         r.files().forEach((path, bytes) -> beans.add(
                 path.substring(0, path.length() - ".class".length()).replace('/', '.'), bytes));
         assertRunWith(r, sample, json);
     }
 
-    private static void assertRunWith(StaticCodecGenerator.Result r, List<Type> sample, String json) {
-        BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+    private static void assertRunWith(PrebakedCodecGenerator.Result r, List<Type> sample, String json) {
+        PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
         ObjectMapper plain = JsonMapper.builder().build();
         ObjectMapper bb = JsonMapper.builder().addModule(module).build();
         for (Type t : sample) {

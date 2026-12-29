@@ -13,6 +13,7 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.PrebakedBlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.PrebakedCodecs;
 import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
@@ -60,7 +61,7 @@ public class PrebakedExceptionsTest
         try (URLClassLoader owner = Prebake.owner(dir)) {
             Class<?> bean = Prebake.in(owner, type);
             for (boolean wrap : new boolean[] { true, false }) {
-                BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+                PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
                 ObjectMapper plain = base(wrap).build();
                 ObjectMapper prebaked = base(wrap).addModule(module).build();
                 String expected = attempt(() -> plain.readValue(json, bean));

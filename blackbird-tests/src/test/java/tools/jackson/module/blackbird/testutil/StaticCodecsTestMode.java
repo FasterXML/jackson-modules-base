@@ -96,10 +96,11 @@ public final class StaticCodecsTestMode implements StaticCodecs, java.io.Seriali
         Map<String, Entry> plans = _byBean.get(beanClass);
         Entry entry = plans.get(plan.className());
         if (entry == null) {
-            byte[] bytes = ClassFileEmitters.emit(plan);
-            if (bytes == null) {
+            ClassFileEmitters.StaticClass emitted = ClassFileEmitters.emit(plan);
+            if (emitted == null) {
                 return null;
             }
+            byte[] bytes = emitted.bytes();
             checkNamed(plan, bytes);
             Class<?> codecClass = define(beanClass, bytes);
             if (codecClass == null) {
@@ -112,7 +113,7 @@ public final class StaticCodecsTestMode implements StaticCodecs, java.io.Seriali
                     + plan.className() + ":\n  " + entry.key() + "\n  " + plan.key());
         } else {
             // Plan-key completeness: an equal key must emit the same bytes.
-            byte[] again = ClassFileEmitters.emit(plan);
+            byte[] again = ClassFileEmitters.emit(plan).bytes();
             if (!java.util.Arrays.equals(entry.bytes(), again)) {
                 throw new IllegalStateException("plan key incomplete: two plans with the key of "
                         + plan.className() + " emit different bytes:\n  " + plan.key());

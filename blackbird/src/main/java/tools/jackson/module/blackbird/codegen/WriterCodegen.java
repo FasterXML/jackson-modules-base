@@ -48,10 +48,10 @@ public final class WriterCodegen
     // (a getter call or a field read); null for STOCK. link: STATIC linkage's
     // access, in place of handle. child: the serializer of a CHILD or VALUE,
     // or null when stock finds it by the value's class. skipNull: a null value
-    // writes nothing.
+    // writes nothing. reason: why the kind is STOCK; for a report only.
     public record GenWProp(WKind kind, PropertyWriter stock,
             SerializableString name, ValueSerializer<Object> child, MethodHandle handle,
-            Link link, boolean skipNull)
+            Link link, boolean skipNull, String reason)
     {
         // CHILD or VALUE
         boolean callsSerializer() {
@@ -80,7 +80,7 @@ public final class WriterCodegen
             }
             List<GenWProp> arms = new ArrayList<>(props);
             arms.replaceAll(p -> (p.kind() != WKind.VALUE) ? p
-                    : new GenWProp(WKind.STOCK, p.stock(), null, null, null, null, false));
+                    : new GenWProp(WKind.STOCK, p.stock(), null, null, null, null, false, null));
             return List.of(this, new Plan(className, arms, stockName, nameName, childName, selfName,
                     handleName, views, includeByDefault, nativePolyWrites, staticForm));
         }
@@ -206,6 +206,10 @@ public final class WriterCodegen
             if (p.callsSerializer()) {
                 selfName[i] = field(fieldNames, fieldTypes, data, "v" + i, ValueWriter.class,
                         new ValueWriter((BeanPropertyWriter) p.stock()));
+            }
+            if (p.reason() != null) {
+                codecs.stockProperty(beanClass, Direction.SERIALIZER, p.stock().getName(),
+                        p.reason());
             }
             arms.append('|').append(i).append(':').append(p.kind())
                     .append(p.skipNull() ? ":skipNull" : "");

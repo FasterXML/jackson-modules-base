@@ -9,6 +9,7 @@ import tools.jackson.databind.ser.BeanSerializer;
 import tools.jackson.databind.ser.UnrolledBeanSerializer;
 import tools.jackson.databind.ser.ValueSerializerModifier;
 import tools.jackson.databind.ser.bean.BeanSerializerBase;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
@@ -48,6 +49,7 @@ public class BBSerializerModifier extends ValueSerializerModifier
             return doModify(beanDescRef, serializer);
         } catch (RuntimeException | LinkageError e) {
             CodegenFallbacks.gateFailure(beanDescRef.getBeanClass(), e);
+            _staticCodecs.failed(beanDescRef.getBeanClass(), Direction.SERIALIZER, e);
             return serializer;
         }
     }
@@ -57,7 +59,10 @@ public class BBSerializerModifier extends ValueSerializerModifier
     {
         if (serializer.getClass() != BeanSerializer.class
                 && serializer.getClass() != UnrolledBeanSerializer.class) {
-            return skip(beanDescRef, serializer, "not a stock bean serializer");
+            // Databind asks for every type: only a bean loses acceleration here.
+            return (serializer instanceof BeanSerializerBase)
+                    ? skip(beanDescRef, serializer, serializer.getClass().getName())
+                    : serializer;
         }
         // Non-static inner classes stay stock for symmetry with the reader
         // side; no other class-shape gate remains here: a writer generated at
@@ -75,9 +80,10 @@ public class BBSerializerModifier extends ValueSerializerModifier
         return new BBWriterPlaceholder((BeanSerializerBase) serializer, _staticCodecs);
     }
 
-    private static ValueSerializer<?> skip(BeanDescription.Supplier beanDescRef,
+    private ValueSerializer<?> skip(BeanDescription.Supplier beanDescRef,
             ValueSerializer<?> serializer, String reason) {
         CodegenDebug.logSkip("writer", beanDescRef.getBeanClass(), reason);
+        _staticCodecs.gated(beanDescRef.getBeanClass(), Direction.SERIALIZER, reason);
         return serializer;
     }
 
