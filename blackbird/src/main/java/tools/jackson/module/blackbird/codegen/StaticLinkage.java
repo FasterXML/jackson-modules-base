@@ -3,6 +3,7 @@ package tools.jackson.module.blackbird.codegen;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodType;
+import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
@@ -17,21 +18,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import tools.jackson.databind.ObjectMapper;
 import tools.jackson.module.blackbird.PackageVersion;
 
 /**
  * STATIC linkage: the member accesses of a codec that is an ordinary class in
  * the bean's package (a prebaked codec), as direct instructions instead of
  * class-data handles. Only what the JVM lets such a class link qualifies: not
- * a private member, nor a type or a member that its package cannot access. A
- * member that does not qualify becomes a STOCK arm, or takes the fallback
- * HIDDEN takes on an IllegalAccessException.
+ * a private member, nor a type or a member that its package cannot access. And
+ * only what databind can access, as in MemberHandles: a codec in the bean's
+ * package could reach more. A member that does not qualify becomes a STOCK arm,
+ * or takes the fallback HIDDEN takes on an IllegalAccessException.
  */
 public final class StaticLinkage
 {
     // The start of every plan key: a codec built with another release of
     // Blackbird is not found. Jackson components are released together.
     static final String KEY_START = "blackbird=" + PackageVersion.VERSION;
+
+    private static final Module DATABIND = ObjectMapper.class.getModule();
 
     private StaticLinkage() {}
 
@@ -141,7 +146,7 @@ public final class StaticLinkage
     public static Link constructor(Constructor<?> ctor, Class<?> owner) {
         if (ctor.getDeclaringClass() != owner || Modifier.isPrivate(ctor.getModifiers())
                 || Modifier.isAbstract(owner.getModifiers()) || owner.isInterface()
-                || !canName(owner, owner)) {
+                || !canName(owner, owner) || !openToDatabind(ctor)) {
             return null;
         }
         for (Class<?> p : ctor.getParameterTypes()) {
@@ -183,7 +188,19 @@ public final class StaticLinkage
             return true;
         }
         return !c.isHidden() && (samePackage(c, owner) || (Modifier.isPublic(c.getModifiers())
+                && owner.getModule().canRead(c.getModule())
                 && c.getModule().isExported(c.getPackageName(), owner.getModule())));
+    }
+
+    // Whether databind's fixAccess opened the member, or databind's own lookup
+    // reaches it: that lookup, unlike reflection, needs a module it reads.
+    @SuppressWarnings("deprecation") // canAccess() needs an instance, and checks this caller
+    private static boolean openToDatabind(Member m) {
+        Class<?> declaring = m.getDeclaringClass();
+        return ((AccessibleObject) m).isAccessible()
+                || (Modifier.isPublic(m.getModifiers()) && Modifier.isPublic(declaring.getModifiers())
+                        && DATABIND.canRead(declaring.getModule())
+                        && declaring.getModule().isExported(declaring.getPackageName(), DATABIND));
     }
 
     private static boolean samePackage(Class<?> a, Class<?> b) {
@@ -229,7 +246,7 @@ public final class StaticLinkage
     private static boolean accessible(Member m, Class<?> owner) {
         Class<?> declaring = m.getDeclaringClass();
         return !Modifier.isStatic(m.getModifiers()) && declaring.isAssignableFrom(owner)
-                && canName(declaring, owner) && (samePackage(declaring, owner)
+                && canName(declaring, owner) && openToDatabind(m) && (samePackage(declaring, owner)
                         ? !Modifier.isPrivate(m.getModifiers())
                         : Modifier.isPublic(m.getModifiers()));
     }
