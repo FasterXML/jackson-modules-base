@@ -198,11 +198,10 @@ public class BBCodecFieldTest extends BlackbirdTestBase
     // A read-only field has no member left for deserialization.
     @Test
     public void testReadOnlyFieldEngagesCodec() throws Exception {
-        ObjectMapper m = newObjectMapper();
-        assertGeneratedReader(m, ReadOnlyFieldBean.class);
+        assertGeneratedReader(MAPPER, ReadOnlyFieldBean.class);
         String json = a2q("{'id':'x','count':3}");
-        ReadOnlyFieldBean bean = m.readValue(json, ReadOnlyFieldBean.class);
-        ReadOnlyFieldBean stock = newVanillaJSONMapper().readValue(json, ReadOnlyFieldBean.class);
+        ReadOnlyFieldBean bean = MAPPER.readValue(json, ReadOnlyFieldBean.class);
+        ReadOnlyFieldBean stock = VANILLA.readValue(json, ReadOnlyFieldBean.class);
         assertEquals(stock.id, bean.id);
         assertEquals(3, bean.count);
     }
