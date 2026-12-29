@@ -41,13 +41,20 @@ public final class Prebake
         Map<Type, String> skipped = new TreeMap<>((a, b) -> a.getTypeName().compareTo(b.getTypeName()));
         PrebakedCodecGenerator.Result r = generate(mapper, types, skipped::put);
         assertEquals(Map.of(), skipped, "skipped types");
-        assertEquals(r.files().size(), r.classNames().size(), "one file per class");
+        assertEquals(classFiles(r).size(), r.classNames().size(), "one file per class");
         for (Map.Entry<String, byte[]> f : r.files().entrySet()) {
             Path p = dir.resolve(f.getKey());
             Files.createDirectories(p.getParent());
             Files.write(p, f.getValue());
         }
         return r;
+    }
+
+    /** The codec classes alone, without the files that ship with them. */
+    public static Map<String, byte[]> classFiles(PrebakedCodecGenerator.Result r) {
+        Map<String, byte[]> classes = new TreeMap<>(r.files());
+        classes.keySet().removeIf(path -> !path.endsWith(".class"));
+        return classes;
     }
 
     /** The bean of each codec class, by the names of the codec classes. */

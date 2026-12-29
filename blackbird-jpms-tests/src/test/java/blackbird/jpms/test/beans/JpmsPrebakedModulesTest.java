@@ -8,7 +8,6 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.stream.Stream;
@@ -18,6 +17,7 @@ import javax.tools.JavaFileObject;
 import javax.tools.SimpleJavaFileObject;
 import javax.tools.ToolProvider;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -37,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * two modules, which no module layer accepts. The beans' packages are open to
  * databind only, and the beans are not public.
  */
+@Tag("lenient")
 public class JpmsPrebakedModulesTest
 {
     private static String module(String name, String requires) {
@@ -103,11 +104,10 @@ public class JpmsPrebakedModulesTest
         for (String name : names) {
             PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(
                     JsonMapper.builder().build(), List.of(item(build, name)));
-            assertEquals(2, r.files().size(), r.files().keySet().toString());
-            for (Map.Entry<String, byte[]> f : r.files().entrySet()) {
-                assertTrue(f.getKey().startsWith(name.replace('.', '/') + "/beans/"), f.getKey());
-                Files.write(dir.resolve(name).resolve(f.getKey()), f.getValue());
-            }
+            assertEquals(2, r.classNames().size(), r.classNames().toString());
+            assertTrue(r.classNames().stream().allMatch(c -> c.startsWith(name + ".beans.")),
+                    r.classNames().toString());
+            r.writeTo(dir.resolve(name));
         }
         ModuleLayer app = layer(dir, names);
         PrebakedBlackbirdModule blackbird = BlackbirdModule.withPrebakedCodecs();
@@ -156,10 +156,8 @@ public class JpmsPrebakedModulesTest
         String[] names = { "app.base", "app.mid", "app.leaf" };
         PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(
                 JsonMapper.builder().build(), List.of(item(layer(dir, names), "app.leaf")));
-        assertEquals(2, r.files().size(), r.unaccelerated().toString());
-        for (Map.Entry<String, byte[]> f : r.files().entrySet()) {
-            Files.write(dir.resolve("app.leaf").resolve(f.getKey()), f.getValue());
-        }
+        assertEquals(2, r.classNames().size(), r.unaccelerated().toString());
+        r.writeTo(dir.resolve("app.leaf"));
         Class<?> item = item(layer(dir, names), "app.leaf");
         assertFalse(item.getModule().canRead(
                 item.getSuperclass().getSuperclass().getModule()));
@@ -188,10 +186,9 @@ public class JpmsPrebakedModulesTest
                             + " public void setS(String s) { this.s = s; } }"));
             ObjectMapper plain = JsonMapper.builder()
                     .disable(MapperFeature.CAN_OVERRIDE_ACCESS_MODIFIERS).build();
-            for (Map.Entry<String, byte[]> f : PrebakedCodecGenerator.generate(plain,
-                    List.of(item(layer(modules, "app.leaf"), "app.leaf"))).files().entrySet()) {
-                Files.write(modules.resolve("app.leaf").resolve(f.getKey()), f.getValue());
-            }
+            PrebakedCodecGenerator.generate(plain,
+                    List.of(item(layer(modules, "app.leaf"), "app.leaf")))
+                    .writeTo(modules.resolve("app.leaf"));
             Class<?> item = item(layer(modules, "app.leaf"), "app.leaf");
             ObjectMapper bb = plain.rebuild().addModule(BlackbirdModule.withPrebakedCodecs())
                     .build();

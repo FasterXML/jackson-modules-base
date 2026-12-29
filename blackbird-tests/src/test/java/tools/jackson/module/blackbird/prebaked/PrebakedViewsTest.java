@@ -5,6 +5,7 @@ import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.util.List;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -142,6 +143,7 @@ public class PrebakedViewsTest
     // Which properties declare views is in the key: built with the view on a,
     // run with it on b, the writer built is not found.
     @Test
+    @Tag("lenient")
     public void viewedPropertiesAreInTheKey() throws Exception {
         PrebakedCodecGenerator.Result r = Prebake.write(dir,
                 JsonMapper.builder().addMixIn(TwoInts.class, InternalA.class).build(),

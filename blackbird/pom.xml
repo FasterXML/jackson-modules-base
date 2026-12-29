@@ -36,8 +36,9 @@ that generates a deserializer and a serializer class per bean with the JDK Class
     <!-- Only the module class is API, as in module-info. -->
     <osgi.export>tools.jackson.module.blackbird;version=${project.version}</osgi.export>
     <!-- The ClassFile API exists only on Java 25+; the bundle must still
-         resolve on 17-24, where codegen is simply unavailable. -->
-    <osgi.import>java.lang.classfile;resolution:=optional,java.lang.classfile.*;resolution:=optional,*</osgi.import>
+         resolve on 17-24, where codegen is simply unavailable. The
+         annotation processor is not in the bundle. -->
+    <osgi.import>!javax.annotation.processing,!javax.lang.model.*,!javax.tools,!com.sun.source.util,java.lang.classfile;resolution:=optional,java.lang.classfile.*;resolution:=optional,*</osgi.import>
     <packageVersion.dir>tools/jackson/module/blackbird</packageVersion.dir>
     <packageVersion.package>${project.groupId}.blackbird</packageVersion.package>
   </properties>
@@ -151,8 +152,29 @@ that generates a deserializer and a serializer class per bean with the JDK Class
           <excludes>
             <exclude>tools/jackson/module/blackbird/codegen/BeanReaderGenerator*.class</exclude>
             <exclude>tools/jackson/module/blackbird/codegen/BeanWriterGenerator*.class</exclude>
+            <exclude>tools/jackson/module/blackbird/internal/PrebakeProcessor*.class</exclude>
+            <exclude>META-INF/services/javax.annotation.processing.Processor</exclude>
           </excludes>
         </configuration>
+        <executions>
+          <!-- The annotation processor, for the processor path only: on the class
+               path, javac before JDK 23 would start it in each build. -->
+          <execution>
+            <id>processor-jar</id>
+            <goals>
+              <goal>jar</goal>
+            </goals>
+            <configuration>
+              <classifier>processor</classifier>
+              <archive combine.self="override" />
+              <includes>
+                <include>tools/jackson/module/blackbird/internal/PrebakeProcessor*.class</include>
+                <include>META-INF/services/javax.annotation.processing.Processor</include>
+              </includes>
+              <excludes combine.self="override" />
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <groupId>org.apache.felix</groupId>

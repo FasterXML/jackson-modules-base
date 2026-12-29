@@ -10,8 +10,8 @@ import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -31,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * loader, with the beans they serve, use Blackbird's internal package, which is
  * exported to that loader's unnamed module at lookup.
  */
+@Tag("lenient")
 public class JpmsPrebakedTest
 {
     public static class Open {
@@ -65,13 +66,7 @@ public class JpmsPrebakedTest
     }
 
     private static void bake(Path dir, List<Class<?>> beans) throws Exception {
-        PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(JsonMapper.builder().build(),
-                beans);
-        for (Map.Entry<String, byte[]> f : r.files().entrySet()) {
-            Path p = dir.resolve(f.getKey());
-            Files.createDirectories(p.getParent());
-            Files.write(p, f.getValue());
-        }
+        PrebakedCodecGenerator.generate(JsonMapper.builder().build(), beans).writeTo(dir);
     }
 
     private static boolean exported(ClassLoader loader) {
@@ -125,7 +120,7 @@ public class JpmsPrebakedTest
         assertTrue(Closed.class.getModule().isNamed());
         assertFalse(Closed.class.getModule().isExported(Closed.class.getPackageName()));
         assertEquals(2, PrebakedCodecGenerator.generate(JsonMapper.builder().build(),
-                List.of(Closed.class)).files().size());
+                List.of(Closed.class)).classNames().size());
         PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
         assertSameAsPlain(module, List.of(Closed.class));
         String closed = Closed.class.getName();

@@ -1,6 +1,10 @@
 package tools.jackson.module.blackbird;
 
+import java.io.IOException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Type;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -15,6 +19,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.ObjectMapper;
@@ -24,11 +30,11 @@ import tools.jackson.module.blackbird.codegen.ClassFileEmitters;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 
 /**
- * Generates, at build time, the codec classes that
- * {@link BlackbirdModule#withPrebakedCodecs()} uses at run time (Java 25 or
- * later): a class file for each codec Blackbird plans for the given types on
- * a copy of the given mapper. A run-time mapper that plans a bean differently
- * does not find its class, and the bean stays stock. Each class is also
+ * Generates, at build time, the codec classes that {@link BlackbirdModule}
+ * uses at run time (Java 25 or later): a class file for each codec Blackbird
+ * plans for the given types on a copy of the given mapper. A run-time mapper
+ * that plans a bean differently does not find its class. {@link PrebakeCodecs}
+ * runs it from the Java compiler, and {@link #main} from any build. Each class is also
  * defined and instantiated here, in a loader whose parent is the bean's, and
  * kept only if that works.
  *
@@ -51,15 +57,30 @@ public final class PrebakedCodecGenerator
         }
 
         /**
-         * The class files, by resource path. Each must be shipped where the
-         * bean's class loader (and, on the module path, its module) defines
-         * it: with the classes of its package.
+         * What to ship, by resource path: the class files, a marker by which
+         * {@code new BlackbirdModule()} knows that there are codecs, and the
+         * reachability metadata of a native image. Each class file must be
+         * shipped where the bean's class loader (and, on the module path, its
+         * module) defines it: with the classes of its package. Empty without
+         * codecs.
          */
         public Map<String, byte[]> files() {
             return _files;
         }
 
-        /** The class names, which a native image must register for reflective instantiation. */
+        /**
+         * Writes the files to a directory of class files. It deletes those that
+         * an earlier call wrote there, so give all types of one directory to
+         * one {@link #generate}.
+         */
+        public void writeTo(Path classesDir) throws IOException {
+            PrebakedFiles.write(classesDir, _files);
+        }
+
+        /**
+         * The class names. Where {@link #files()} does not reach a native image
+         * as it is, register each for reflective instantiation.
+         */
         public Set<String> classNames() {
             return _classNames;
         }
@@ -207,9 +228,95 @@ public final class PrebakedCodecGenerator
                 new Drop(Direction.SERIALIZER, deep, null, "nested deeper than "
                         + MAX_WALK_DEPTH + " levels: give it as a type to walk it", false))));
         synchronized (definer) {
-            return new Result(new TreeMap<>(definer._files), new TreeSet<>(definer._defined),
+            Set<String> classNames = new TreeSet<>(definer._defined);
+            return new Result(PrebakedFiles.complete(definer._files, classNames, List.of()),
+                    classNames,
                     unaccelerated);
         }
+    }
+
+    /**
+     * Generates the codecs that classes with {@link PrebakeCodecs} ask for, and
+     * writes them with {@link Result#writeTo}. Run it with the class path (or
+     * module path) of the application.
+     *
+     * @param args the directory of the class files, then the names of the classes
+     * @throws IllegalStateException when nothing was written, because of a failure
+     */
+    public static void main(String[] args) throws IOException {
+        if (args.length < 2) {
+            throw new IllegalArgumentException("Give the directory of the class files, then the"
+                    + " name of each class with @PrebakeCodecs");
+        }
+        boolean[] failed = { false };
+        bake(Path.of(args[0]), List.of(args).subList(1, args.length), (kind, message) -> {
+            failed[0] |= kind.equals("ERROR");
+            System.out.println(kind + ": " + message);
+        });
+        if (failed[0]) {
+            throw new IllegalStateException("No prebaked Blackbird codecs were written:"
+                    + " correct each ERROR of the output");
+        }
+    }
+
+    // Also called by PrebakeProcessor, by reflection from another class loader:
+    // only the JDK's types, and the names of Diagnostic.Kind.
+    static void bake(Path classesDir, List<String> classNames,
+            BiConsumer<String, String> report) throws IOException {
+        Map<String, byte[]> classFiles = new TreeMap<>();
+        Set<String> codecs = new TreeSet<>();
+        boolean failed = false;
+        // A compilation can leave out some of the classes that asked before. The
+        // files of all of them are replaced, since their types can be new.
+        Set<String> requesters = new TreeSet<>(classNames);
+        requesters.addAll(PrebakedFiles.requesters(classesDir));
+        for (String name : List.copyOf(requesters)) {
+            try {
+                Class<?> cls = Class.forName(name, true,
+                        Thread.currentThread().getContextClassLoader());
+                PrebakeCodecs prebake = cls.getAnnotation(PrebakeCodecs.class);
+                if (prebake == null && !classNames.contains(name)) {
+                    requesters.remove(name);
+                    continue;
+                }
+                if (prebake == null) {
+                    throw new IllegalArgumentException("it has no @PrebakeCodecs");
+                }
+                Result result = generate(mapper(cls), List.of(prebake.value()));
+                for (Unaccelerated u : result.unaccelerated()) {
+                    boolean error = u.isFailure() && prebake.strict();
+                    failed |= error;
+                    report.accept(error ? "ERROR" : u.isFailure() ? "WARNING" : "NOTE",
+                            "Blackbird: " + u);
+                }
+                codecs.addAll(result.classNames());
+                result.files().forEach((path, bytes) -> {
+                    if (path.endsWith(".class")) {
+                        classFiles.put(path, bytes);
+                    }
+                });
+            } catch (Throwable e) {
+                failed = true;
+                Throwable cause = (e instanceof InvocationTargetException && e.getCause() != null)
+                        ? e.getCause() : e;
+                report.accept("ERROR", "Blackbird cannot generate the codecs of " + name + ": "
+                        + recoverable(cause));
+            }
+        }
+        if (!failed) {
+            PrebakedFiles.write(classesDir, PrebakedFiles.complete(classFiles, codecs,
+                    requesters));
+            report.accept("NOTE", "Blackbird: " + codecs.size() + " prebaked codecs");
+        }
+    }
+
+    private static ObjectMapper mapper(Class<?> cls) throws ReflectiveOperationException {
+        if (!Supplier.class.isAssignableFrom(cls)) {
+            throw new IllegalArgumentException("it does not implement Supplier<ObjectMapper>");
+        }
+        Constructor<?> constructor = cls.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        return (ObjectMapper) ((Supplier<?>) constructor.newInstance()).get();
     }
 
     // bean is a type or a text, why a reason or a failure.
@@ -353,6 +460,12 @@ public final class PrebakedCodecGenerator
                 }
             }
             return null;
+        }
+
+        // A failure is reported, and the types after it still get their codecs.
+        @Override
+        public boolean strict() {
+            return false;
         }
 
         @Override

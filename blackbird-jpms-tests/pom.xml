@@ -156,6 +156,28 @@ classes. Not published.</description>
             <tools.jackson.module.blackbird.failOnCodegenError>true</tools.jackson.module.blackbird.failOnCodegenError>
           </systemPropertyVariables>
         </configuration>
+        <executions>
+          <execution>
+            <id>default-test</id>
+            <configuration>
+              <excludedGroups>lenient</excludedGroups>
+            </configuration>
+          </execution>
+          <!-- Without strict mode, the tests of what then stays stock. -->
+          <execution>
+            <id>lenient</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <reportsDirectory>${project.build.directory}/surefire-reports-lenient</reportsDirectory>
+              <groups>lenient</groups>
+              <systemPropertyVariables>
+                <tools.jackson.module.blackbird.failOnCodegenError>false</tools.jackson.module.blackbird.failOnCodegenError>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

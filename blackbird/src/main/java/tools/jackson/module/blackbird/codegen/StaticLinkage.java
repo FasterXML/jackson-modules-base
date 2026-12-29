@@ -229,13 +229,18 @@ public final class StaticLinkage
             }
             sb.append(c);
         }
+        return sb.append('_').append(digest(planKey)).toString();
+    }
+
+    /** 32 hex digits of the text's SHA-256. */
+    public static String digest(String text) {
         // The code units as they are: a charset encoder would replace an
-        // unpaired surrogate, so two keys could share their bytes.
-        ByteBuffer units = ByteBuffer.allocate(2 * planKey.length());
-        units.asCharBuffer().put(planKey);
+        // unpaired surrogate, so two texts could share their bytes.
+        ByteBuffer units = ByteBuffer.allocate(2 * text.length());
+        units.asCharBuffer().put(text);
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(units.array());
-            return sb.append('_').append(HexFormat.of().formatHex(digest, 0, 16)).toString();
+            return HexFormat.of().formatHex(digest, 0, 16);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

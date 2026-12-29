@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -44,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * calling thread, so a class that the context loader sees under a codec's name
  * is not used, and that loader is not kept.
  */
+@Tag("lenient")
 public class PrebakedLookupLoaderTest
 {
     public static class Bean {

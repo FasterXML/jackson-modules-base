@@ -86,35 +86,28 @@ final class BBReaderFactory
             boolean nonStandardCreation, boolean hasDelegateCreator, boolean hasExternalTypeId,
             boolean hasUnwrapped, boolean asArray, AnnotatedMethod buildMethod) {}
 
-    // CodegenFallbacks.FAIL_ON_ERROR, copied here so that the stack overflow
-    // handler of tryGenerate reads a field of this initialized class.
-    // Reading CodegenFallbacks there would instead run its static
-    // initializer (a logger lookup) on the nearly exhausted stack, if
-    // nothing has used it yet; this copy initializes it along with this
-    // class, early.
-    private static final boolean FAIL_ON_STACK_OVERFLOW = CodegenFallbacks.FAIL_ON_ERROR;
-
     static ValueDeserializer<Object> tryGenerate(Source stock, DeserializationContext ctxt,
             boolean declaresViews, StaticCodecs staticCodecs) {
         BeanDeserializerBase delegate = stock.deser();
+        // Asked before the stack can run out.
+        boolean strict = staticCodecs.strict();
         ValueDeserializer<Object> codec;
         try {
-            codec = generate(stock, ctxt, declaresViews, staticCodecs);
+            codec = shipped(stock, delegate, ctxt, declaresViews, staticCodecs);
+            if (codec == null) {
+                codec = generate(stock, ctxt, declaresViews, staticCodecs);
+            }
         } catch (StackOverflowError e) {
-            // Generation ran out of stack deep in a recursive resolution: not
-            // a generator bug, and the stock path, which needs no generation,
-            // can still complete the call. Nothing more (not even logging)
-            // runs on the nearly exhausted stack. In strict mode (the test
-            // suites) it more likely is unbounded recursion in the
-            // generator, so it fails the test. The check only reads a field
-            // of this (initialized) class.
-            if (FAIL_ON_STACK_OVERFLOW) {
+            // Generation ran out of stack deep in a recursive resolution: the
+            // stock path, which needs no generation, can still complete the
+            // call. Nothing more (not even logging) runs on the nearly
+            // exhausted stack.
+            if (strict) {
                 throw e;
             }
             return null;
-        } catch (VirtualMachineError | StaticCodecs.MissingCodecException e) {
+        } catch (VirtualMachineError | StaticCodecs.StrictModeException e) {
             // Out of memory or a broken JVM, not a generator bug: never demote.
-            // A missing codec throws only where the application asked for that.
             throw e;
         } catch (Throwable t) {
             if (CodegenDebug.ENABLED) {
@@ -123,13 +116,33 @@ final class BBReaderFactory
             }
             staticCodecs.failed(delegate.handledType(), Direction.DESERIALIZER, t);
             CodegenFallbacks.generationFailure(delegate.handledType(), t);
+            if (strict) {
+                throw StaticCodecs.StrictModeException.of(delegate.handledType(),
+                        Direction.DESERIALIZER, t);
+            }
             return null;
         }
         // Outside the try: tracing must not turn into a demotion of a codec
         // that generated fine.
+        ValueDeserializer<Object> result = codec;
         CodegenDebug.log(() -> "reader tryGenerate " + delegate.handledType().getName()
-                + " -> " + (codec == null ? "null (gated)" : codec.getClass().getName()));
-        return codec;
+                + " -> " + (result == null ? "null (gated)" : result.getClass().getName()));
+        return result;
+    }
+
+    // The bean's shipped codec, or null: one is made at run time.
+    private static ValueDeserializer<Object> shipped(Source stock,
+            BeanDeserializerBase delegate, DeserializationContext ctxt, boolean declaresViews,
+            StaticCodecs staticCodecs) {
+        try {
+            StaticCodecs shipped = staticCodecs.shippedFirst(delegate.handledType());
+            return (shipped == null) ? null : generate(stock, ctxt, declaresViews, shipped);
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (Throwable t) {
+            CodegenFallbacks.generationFailure(delegate.handledType(), t);
+            return null;
+        }
     }
 
     private static ValueDeserializer<Object> gate(StaticCodecs staticCodecs, Class<?> beanClass,
@@ -574,7 +587,7 @@ final class BBReaderFactory
             return stock(prop, NO_ACCESS);
         }
         if (!StaticLinkage.sharesTypes(link, beanClass)) {
-            return stock(prop, "inherited from a class of another class loader");
+            return stock(prop, StaticCodecs.OTHER_LOADER);
         }
         if (builderClass != null && setter.getReturnType() != void.class
                 && setter.getReturnType() != builderClass) {
@@ -657,7 +670,7 @@ final class BBReaderFactory
         return GenProp.stock(prop, reason);
     }
 
-    private static final String NO_ACCESS = "no accessible setter or field";
+    private static final String NO_ACCESS = StaticCodecs.NO_SETTER;
     private static final String NOT_FLUENT = "builder setter returns neither void nor the builder";
     private static final String POLYMORPHIC = "polymorphic value";
 

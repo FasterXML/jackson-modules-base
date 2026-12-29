@@ -13,6 +13,7 @@ import tools.jackson.databind.cfg.MapperBuilder;
 import tools.jackson.databind.util.NativeImageUtil;
 
 import tools.jackson.module.blackbird.codegen.ClassFileEmitters;
+import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.deser.BBDeserializerModifier;
 import tools.jackson.module.blackbird.internal.DiscoveredBlackbirdModule;
 import tools.jackson.module.blackbird.ser.BBSerializerModifier;
@@ -55,9 +56,34 @@ public class BlackbirdModule extends JacksonModule
 
     private final Function<Class<?>, MethodHandles.Lookup> _lookupFunction;
 
+    final boolean _strict;
+
+    /**
+     * A module that uses the codecs shipped with the application (see
+     * {@link PrebakedCodecGenerator}), and generates the others at run time. In
+     * a GraalVM native image, which cannot generate them, a bean without a
+     * shipped codec keeps the stock (de)serializers.
+     */
     public BlackbirdModule() {
+        this(false);
+    }
+
+    BlackbirdModule(boolean strict) {
         _lookupSupplier = null;
         _lookupFunction = null;
+        _strict = strict;
+    }
+
+    /**
+     * A new module that does not leave a bean stock when Blackbird supports the
+     * bean and cannot make or find its codec: each use of the bean fails. A
+     * bean or property that Blackbird does not support stays stock also with
+     * this module.
+     *
+     * @since 3.4
+     */
+    public BlackbirdModule strict() {
+        return new BlackbirdModule(true);
     }
 
     /**
@@ -78,6 +104,7 @@ public class BlackbirdModule extends JacksonModule
     public BlackbirdModule(Supplier<MethodHandles.Lookup> lookupS) {
         _lookupSupplier = lookupS;
         _lookupFunction = null;
+        _strict = false;
     }
 
     /**
@@ -88,6 +115,7 @@ public class BlackbirdModule extends JacksonModule
     public BlackbirdModule(Function<Class<?>, MethodHandles.Lookup> lookupF) {
         _lookupSupplier = null;
         _lookupFunction = lookupF;
+        _strict = false;
     }
 
     /**
@@ -146,15 +174,18 @@ public class BlackbirdModule extends JacksonModule
         // [modules-base#191] Since 2.16, Native image detection 
         if (NativeImageUtil.isInNativeImage())
         {
+            // An image has one view of the resources, whichever loader is asked.
+            if ((_strict || PrebakedFiles.shippedWith(BlackbirdModule.class.getClassLoader()))
+                    && !_yields(context)) {
+                _checkJava25();
+                StaticCodecs shipped = new PrebakedCodecs().shipped(_strict);
+                context.addDeserializerModifier(new BBDeserializerModifier(shipped));
+                context.addSerializerModifier(new BBSerializerModifier(shipped));
+            }
             return;
         }
-        // Next to a prebaked module (registered before or after), nothing.
-        if (context.getOwner() instanceof MapperBuilder<?, ?> builder) {
-            boolean[] prebaked = { false };
-            builder.withModules(m -> prebaked[0] |= m instanceof PrebakedBlackbirdModule);
-            if (prebaked[0]) {
-                return;
-            }
+        if (_yields(context)) {
+            return;
         }
         if (!ClassFileEmitters.available()) {
             // Discovery finds the jar wherever it is on the path, also where
@@ -171,8 +202,26 @@ public class BlackbirdModule extends JacksonModule
             }
             throw _cannotRegister(_unavailableReason(), ClassFileEmitters.initFailure());
         }
-        context.addDeserializerModifier(new BBDeserializerModifier());
-        context.addSerializerModifier(new BBSerializerModifier());
+        StaticCodecs codecs = new StaticCodecs.Hidden(_strict, new MarkedCodecs());
+        context.addDeserializerModifier(new BBDeserializerModifier(codecs));
+        context.addSerializerModifier(new BBSerializerModifier(codecs));
+    }
+
+    // Next to a prebaked module, or a strict one if this is not strict
+    // (registered before or after), nothing.
+    private boolean _yields(SetupContext context) {
+        boolean[] yields = { false };
+        if (context.getOwner() instanceof MapperBuilder<?, ?> builder) {
+            builder.withModules(m -> yields[0] |= m instanceof PrebakedBlackbirdModule
+                    || (!_strict && m instanceof BlackbirdModule other && other._strict));
+        }
+        return yields[0];
+    }
+
+    // Module discovery (with the id of new BlackbirdModule()) must not replace a strict one.
+    @Override
+    public Object getRegistrationId() {
+        return _strict ? BlackbirdModule.class.getName() + "/strict" : super.getRegistrationId();
     }
 
     private static String _unavailableReason() {
@@ -190,11 +239,18 @@ public class BlackbirdModule extends JacksonModule
                 + version + "; the jar was probably repackaged without multi-release support";
     }
 
-    static String _requiresJava25() {
+    // Codecs are class files of Java 25; shipped ones need no emitter.
+    static void _checkJava25() {
+        if (Runtime.version().feature() < 25) {
+            throw _cannotRegister(_requiresJava25(), null);
+        }
+    }
+
+    private static String _requiresJava25() {
         return "it requires Java 25 or later, and this runtime is Java " + Runtime.version();
     }
 
-    static IllegalStateException _cannotRegister(String reason, Throwable cause) {
+    private static IllegalStateException _cannotRegister(String reason, Throwable cause) {
         return new IllegalStateException("Cannot register BlackbirdModule: " + reason
                 + ". Remove the registration on this runtime"
                 + " (jackson-module-afterburner supports Java 17 and later).", cause);

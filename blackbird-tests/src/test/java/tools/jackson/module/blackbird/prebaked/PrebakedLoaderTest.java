@@ -12,6 +12,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -37,6 +38,7 @@ import static tools.jackson.module.blackbird.testutil.Outcomes.attempt;
  * member's descriptor, the Jackson and Blackbird classes generated code names)
  * to the classes the mapper resolved; otherwise the bean stays stock.
  */
+@Tag("lenient")
 public class PrebakedLoaderTest
 {
     public static class Base {
@@ -210,7 +212,7 @@ public class PrebakedLoaderTest
             assertEquals(List.of(), reasons);
             assertEquals(Set.of(bean.getName(), Kid.class.getName()),
                     Set.copyOf(Prebake.beans(r)));
-            assertEquals(r.classNames().size(), r.files().size());
+            assertEquals(r.classNames().size(), Prebake.classFiles(r).size());
         }
     }
 

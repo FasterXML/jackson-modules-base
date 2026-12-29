@@ -25,7 +25,7 @@ JAR=${3:-}
 if [ -z "$JAR" ]; then
   for f in "$REPO"/blackbird/target/jackson-module-blackbird-*.jar; do
     case "$f" in
-      *-sources.jar|*-javadoc.jar|*-tests.jar) ;;
+      *-sources.jar|*-javadoc.jar|*-tests.jar|*-processor.jar) ;;
       *) [ -f "$f" ] && JAR=$f ;;
     esac
   done

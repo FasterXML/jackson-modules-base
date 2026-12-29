@@ -81,34 +81,50 @@ public final class PrebakedCodecs
 
     PrebakedCodecs() { }
 
-    // The shipped codecs, through the bean's class loader. Every lookup is
-    // recorded here, by name: the report keeps no class or loader. Any failure
-    // but the JVM's own is a miss, or, with failOnMissing, an exception; the
+    // The shipped codecs. Every lookup is recorded here, by name: the report
+    // keeps no class or loader.
+    StaticCodecs shipped(boolean strict) {
+        return new StaticCodecs() {
+            @Override
+            public boolean strict() {
+                return strict || StaticCodecs.super.strict();
+            }
+
+            @Override
+            public Object codec(Plan plan) {
+                return find(plan, strict(), PrebakedCodecs.this);
+            }
+        };
+    }
+
+    // The shipped codec of the plan, through the bean's class loader. Any
+    // failure but the JVM's own is a miss, or, in strict mode, an exception; the
     // JVM's own go to the factories' tryGenerate, as from a codec generated at
     // run time.
-    StaticCodecs shipped(boolean failOnMissing) {
-        return plan -> {
-            Object codec = null;
-            Throwable failure = null;
-            try {
-                codec = lookUp(plan);
-            } catch (VirtualMachineError e) {
-                throw e;
-            } catch (Throwable e) {
-                failure = e;
-                CodegenDebug.log(() -> plan.direction() + " no prebaked codec "
-                        + plan.className() + ": " + e);
-            }
-            _lookups.add(new Lookup(plan.beanClass().getName(), plan.direction(), codec != null));
-            if (codec == null && failOnMissing) {
-                throw new StaticCodecs.MissingCodecException("No usable prebaked "
-                        + plan.direction() + " codec " + plan.className() + " for "
-                        + plan.beanClass().getName() + ". Generate it with PrebakedCodecGenerator,"
-                        + " from a mapper with the configuration of this one, and ship it"
-                        + " with the bean.", failure);
-            }
-            return codec;
-        };
+    static Object find(StaticCodecs.Plan plan, boolean strict, PrebakedCodecs record) {
+        Object codec = null;
+        Throwable failure = null;
+        try {
+            codec = lookUp(plan);
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (Throwable e) {
+            failure = e;
+            CodegenDebug.log(() -> plan.direction() + " no prebaked codec "
+                    + plan.className() + ": " + e);
+        }
+        if (record != null) {
+            record._lookups.add(new Lookup(plan.beanClass().getName(), plan.direction(),
+                    codec != null));
+        }
+        if (codec == null && strict) {
+            throw new StaticCodecs.StrictModeException("No usable prebaked "
+                    + plan.direction() + " codec " + plan.className() + " for "
+                    + plan.beanClass().getName() + ". Give the type to @PrebakeCodecs or"
+                    + " PrebakedCodecGenerator, with a mapper of the same configuration, and"
+                    + " ship the codec with the bean.", failure);
+        }
+        return codec;
     }
 
     private static Object lookUp(StaticCodecs.Plan plan) throws ReflectiveOperationException {

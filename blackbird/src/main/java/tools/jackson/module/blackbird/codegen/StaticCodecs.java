@@ -46,7 +46,12 @@ public interface StaticCodecs
     /** The codec of the plan (an instance of its class), or null: the bean stays stock. */
     Object codec(Plan plan) throws ReflectiveOperationException;
 
-    // What stays stock, and why: only PrebakedCodecGenerator listens.
+    // What stays stock, and why.
+
+    // The reasons that hold only, or mostly, for STATIC linkage.
+    String NO_SETTER = "no accessible setter or field";
+    String NO_GETTER = "no accessible getter or field";
+    String OTHER_LOADER = "inherited from a class of another class loader";
 
     /** Told of a failure that left the bean stock. */
     default void failed(Class<?> beanClass, Direction direction, Throwable failure) { }
@@ -59,15 +64,33 @@ public interface StaticCodecs
             String reason) { }
 
     /**
-     * Thrown by a source of codecs in place of a miss, to stop databind from
-     * the use of the stock (de)serializer.
+     * Strict mode: a bean that Blackbird supports fails, on each use, when it
+     * gets no codec.
      */
-    final class MissingCodecException extends IllegalStateException
+    default boolean strict() {
+        return CodegenFallbacks.FAIL_ON_ERROR;
+    }
+
+    /** The shipped codecs to look in before this source makes a codec for the bean, or null. */
+    default StaticCodecs shippedFirst(Class<?> beanClass) {
+        return null;
+    }
+
+    /** Thrown in strict mode, in place of the use of the stock (de)serializer. */
+    final class StrictModeException extends IllegalStateException
     {
         private static final long serialVersionUID = 1L;
 
-        public MissingCodecException(String message, Throwable cause) {
+        public StrictModeException(String message, Throwable cause) {
             super(message, cause);
+        }
+
+        /** The failure of a bean, for the first use and for each later one. */
+        public static StrictModeException of(Class<?> beanClass, Direction direction,
+                Throwable cause) {
+            return new StrictModeException("Blackbird has no " + direction + " codec for "
+                    + beanClass.getName() + ", and strict mode does not permit the stock one: "
+                    + cause, cause);
         }
     }
 
@@ -94,18 +117,53 @@ public interface StaticCodecs
     }
 
     /**
-     * HIDDEN linkage: codecs generated and defined at run time. Only the
-     * modifiers' no-argument constructors create one, so that no code
-     * reachable from a module in STATIC linkage calls the generators, the
-     * emitters or a class definer.
+     * HIDDEN linkage: codecs generated and defined at run time, for a bean
+     * without a shipped one. No code reachable from a PrebakedBlackbirdModule
+     * creates one, so that none calls the generators, the emitters or a class
+     * definer.
      */
     final class Hidden implements StaticCodecs, java.io.Serializable
     {
         private static final long serialVersionUID = 1L;
 
+        private final boolean _strict;
+
+        private final StaticCodecs _shipped;
+
+        public Hidden() {
+            this(false, null);
+        }
+
+        /** shipped: a Serializable source whose shippedFirst() decides per bean, or null. */
+        public Hidden(boolean strict, StaticCodecs shipped) {
+            _strict = strict;
+            _shipped = shipped;
+        }
+
         @Override
         public Object codec(Plan plan) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean strict() {
+            return _strict || CodegenFallbacks.FAIL_ON_ERROR;
+        }
+
+        @Override
+        public StaticCodecs shippedFirst(Class<?> beanClass) {
+            return (_shipped == null) ? null : _shipped.shippedFirst(beanClass);
+        }
+
+        // Generation returns null only for a codec too large to JIT-compile.
+        private <T> T checkSize(T codec, Class<?> beanClass, Direction direction) {
+            if (codec == null && strict()) {
+                throw new StrictModeException("The Blackbird " + direction + " codec for "
+                        + beanClass.getName() + " is over the size limit, and strict mode does"
+                        + " not permit the stock one. Use a smaller type, or a mapper without"
+                        + " strict mode.", null);
+            }
+            return codec;
         }
 
         @Override
@@ -117,8 +175,8 @@ public interface StaticCodecs
         public ValueSerializer<Object> writer(Class<?> beanClass, List<GenWProp> props,
                 BeanSerializerBase fallback, ViewStrategy views, boolean includeByDefault,
                 boolean nativePolyWrites) throws ReflectiveOperationException {
-            return WriterCodegen.generate(beanClass, props, fallback, views, includeByDefault,
-                    nativePolyWrites);
+            return checkSize(WriterCodegen.generate(beanClass, props, fallback, views,
+                    includeByDefault, nativePolyWrites), beanClass, Direction.SERIALIZER);
         }
 
         @Override
@@ -126,8 +184,9 @@ public interface StaticCodecs
                 PropertyNameMatcher matcher, int[] matchArms, BeanDeserializerBase source,
                 BeanPropertyMap beanProps, Construction construction, boolean injectables,
                 ViewStrategy views, String[] localNames) throws ReflectiveOperationException {
-            return ReaderCodegen.generate(beanClass, props, matcher, matchArms, source,
-                    beanProps, construction, injectables, views, localNames);
+            return checkSize(ReaderCodegen.generate(beanClass, props, matcher, matchArms, source,
+                    beanProps, construction, injectables, views, localNames), beanClass,
+                    Direction.DESERIALIZER);
         }
     }
 

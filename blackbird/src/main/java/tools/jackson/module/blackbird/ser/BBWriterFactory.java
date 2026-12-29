@@ -59,38 +59,31 @@ final class BBWriterFactory
 
     private BBWriterFactory() {}
 
-    // CodegenFallbacks.FAIL_ON_ERROR, copied here so that the stack overflow
-    // handler of tryGenerate reads a field of this initialized class.
-    // Reading CodegenFallbacks there would instead run its static
-    // initializer (a logger lookup) on the nearly exhausted stack, if
-    // nothing has used it yet; this copy initializes it along with this
-    // class, early.
-    private static final boolean FAIL_ON_STACK_OVERFLOW = CodegenFallbacks.FAIL_ON_ERROR;
-
     // props and filtered: the resolved _props and _filteredProps of delegate,
     // which are protected. asArray: the bean's own shape is ARRAY.
     static ValueSerializer<Object> tryGenerate(BeanSerializerBase delegate,
             BeanPropertyWriter[] props, BeanPropertyWriter[] filtered, boolean hasTypeId,
             boolean asArray, SerializationContext ctxt, StaticCodecs staticCodecs) {
+        // Asked before the stack can run out.
+        boolean strict = staticCodecs.strict();
         ValueSerializer<Object> codec;
         try {
-            codec = generate(delegate, props, filtered, hasTypeId,
-                    asArray, ctxt, staticCodecs);
+            codec = shipped(delegate, props, filtered, hasTypeId, asArray, ctxt, staticCodecs);
+            if (codec == null) {
+                codec = generate(delegate, props, filtered, hasTypeId, asArray, ctxt,
+                        staticCodecs);
+            }
         } catch (StackOverflowError e) {
-            // Generation ran out of stack deep in a recursive resolution: not
-            // a generator bug, and the stock path, which needs no generation,
-            // can still complete the call. Nothing more (not even logging)
-            // runs on the nearly exhausted stack. In strict mode (the test
-            // suites) it more likely is unbounded recursion in the
-            // generator, so it fails the test. The check only reads a field
-            // of this (initialized) class.
-            if (FAIL_ON_STACK_OVERFLOW) {
+            // Generation ran out of stack deep in a recursive resolution: the
+            // stock path, which needs no generation, can still complete the
+            // call. Nothing more (not even logging) runs on the nearly
+            // exhausted stack.
+            if (strict) {
                 throw e;
             }
             return null;
-        } catch (VirtualMachineError | StaticCodecs.MissingCodecException e) {
+        } catch (VirtualMachineError | StaticCodecs.StrictModeException e) {
             // Out of memory or a broken JVM, not a generator bug: never demote.
-            // A missing codec throws only where the application asked for that.
             throw e;
         } catch (Throwable t) {
             if (CodegenDebug.ENABLED) {
@@ -99,13 +92,33 @@ final class BBWriterFactory
             }
             staticCodecs.failed(delegate.handledType(), Direction.SERIALIZER, t);
             CodegenFallbacks.generationFailure(delegate.handledType(), t);
+            if (strict) {
+                throw StaticCodecs.StrictModeException.of(delegate.handledType(),
+                        Direction.SERIALIZER, t);
+            }
             return null;
         }
         // Outside the try: tracing must not turn into a demotion of a codec
         // that generated fine.
+        ValueSerializer<Object> result = codec;
         CodegenDebug.log(() -> "writer tryGenerate " + delegate.handledType().getName()
-                + " -> " + (codec == null ? "null (gated)" : codec.getClass().getName()));
-        return codec;
+                + " -> " + (result == null ? "null (gated)" : result.getClass().getName()));
+        return result;
+    }
+
+    // The bean's shipped codec, or null: one is made at run time.
+    private static ValueSerializer<Object> shipped(BeanSerializerBase delegate,
+            BeanPropertyWriter[] props, BeanPropertyWriter[] filtered, boolean hasTypeId,
+            boolean asArray, SerializationContext ctxt, StaticCodecs staticCodecs) {
+        try {
+            StaticCodecs shipped = staticCodecs.shippedFirst(delegate.handledType());
+            return (shipped == null) ? null : generate(delegate, props, filtered, hasTypeId, asArray, ctxt, shipped);
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (Throwable t) {
+            CodegenFallbacks.generationFailure(delegate.handledType(), t);
+            return null;
+        }
     }
 
     private static ValueSerializer<Object> gate(StaticCodecs staticCodecs, Class<?> beanClass,
@@ -278,7 +291,7 @@ final class BBWriterFactory
             return stock(writer, NO_ACCESS);
         }
         if (beanClass != null && !StaticLinkage.sharesTypes(link, beanClass)) {
-            return stock(writer, "inherited from a class of another class loader");
+            return stock(writer, StaticCodecs.OTHER_LOADER);
         }
         // Stock skips a null value only when the property has no null serializer.
         ValueSerializer<Object> nullSer = bpw.getNullSerializer();
@@ -306,7 +319,7 @@ final class BBWriterFactory
                 null);
     }
 
-    private static final String NO_ACCESS = "no accessible getter or field";
+    private static final String NO_ACCESS = StaticCodecs.NO_GETTER;
 
     private static GenWProp stock(PropertyWriter writer, String reason) {
         CodegenDebug.log(() -> "writer prop stock: " + writer.getName() + ": " + reason);

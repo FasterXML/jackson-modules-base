@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -76,6 +77,7 @@ public class PrebakedKeyTest
     // Two int setters whose name and descriptor spell the same text:
     // setN (I)LA(I)LB; stores into x, "setN(I)LA" (I)LB; into y.
     @Test
+    @Tag("lenient")
     public void settersWhoseNamesSpellTheSameMember() throws Exception {
         ClassDesc a = ClassDesc.of("A(I)LB");
         ClassDesc b = ClassDesc.of("B");
@@ -132,10 +134,10 @@ public class PrebakedKeyTest
     public void recordComponentsWhoseNamesJoinToTheSameText() throws Exception {
         PrebakedCodecGenerator.Result r1 = generate(intRecord("a,b", "c"));
         PrebakedCodecGenerator.Result r2 = generate(intRecord("a", "b,c"));
-        assertEquals(2, r1.files().size(), r1.files().keySet().toString());
-        assertEquals(2, r2.files().size(), r2.files().keySet().toString());
-        for (Map.Entry<String, byte[]> f : r1.files().entrySet()) {
-            byte[] other = r2.files().get(f.getKey());
+        assertEquals(2, Prebake.classFiles(r1).size(), Prebake.classFiles(r1).keySet().toString());
+        assertEquals(2, Prebake.classFiles(r2).size(), Prebake.classFiles(r2).keySet().toString());
+        for (Map.Entry<String, byte[]> f : Prebake.classFiles(r1).entrySet()) {
+            byte[] other = Prebake.classFiles(r2).get(f.getKey());
             assertTrue(other == null || Arrays.equals(f.getValue(), other),
                     "one name, two classes: " + f.getKey());
         }
@@ -151,6 +153,7 @@ public class PrebakedKeyTest
     // A record codec fills an absent component only if it is not required:
     // a codec baked where b is optional is not used where b is required.
     @Test
+    @Tag("lenient")
     public void recordComponentRequiredOnlyAtRunTime() throws Exception {
         Prebake.write(dir, JsonMapper.builder().build(), List.of(Pair.class));
         try (URLClassLoader owner = Prebake.owner(dir)) {

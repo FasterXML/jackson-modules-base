@@ -70,10 +70,23 @@ public class PackagingTest
     @Test
     public void moduleRequiresNoJavaLogging() throws Exception {
         Set<String> requires = descriptor().requires().stream()
+                .filter(r -> !r.modifiers().contains(ModuleDescriptor.Requires.Modifier.STATIC))
                 .map(ModuleDescriptor.Requires::name).collect(Collectors.toSet());
         assertFalse(requires.contains("java.logging"), requires.toString());
         assertEquals(Set.of("java.base", "tools.jackson.core", "tools.jackson.databind"),
                 requires);
+    }
+
+    // javac before JDK 23 starts each processor that it finds on the class path.
+    @Test
+    public void processorIsNotInTheMainJar() throws Exception {
+        Path jar = Path.of(BlackbirdModule.class.getProtectionDomain().getCodeSource()
+                .getLocation().toURI());
+        assumeTrue(Files.isRegularFile(jar), "needs the packaged jar");
+        try (java.util.jar.JarFile f = new java.util.jar.JarFile(jar.toFile())) {
+            assertNull(f.getEntry("META-INF/services/javax.annotation.processing.Processor"));
+            assertTrue(f.stream().noneMatch(e -> e.getName().contains("PrebakeProcessor")));
+        }
     }
 
     @Test

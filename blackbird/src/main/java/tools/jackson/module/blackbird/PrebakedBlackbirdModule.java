@@ -28,31 +28,28 @@ public final class PrebakedBlackbirdModule extends BlackbirdModule
 {
     private static final long serialVersionUID = 1L;
 
-    private final boolean _failOnMissing;
-
     // Transient: a module read back from a JDK stream is a new one.
     private final transient PrebakedCodecs _prebaked = new PrebakedCodecs();
 
     private final transient StaticCodecs _codecs;
 
-    PrebakedBlackbirdModule(boolean failOnMissing) {
-        _failOnMissing = failOnMissing;
-        _codecs = _prebaked.shipped(failOnMissing);
+    PrebakedBlackbirdModule(boolean strict) {
+        super(strict);
+        _codecs = _prebaked.shipped(strict);
     }
 
     // For PrebakedCodecGenerator: codecs come from it, and are not recorded.
     PrebakedBlackbirdModule(StaticCodecs codecs) {
-        _failOnMissing = false;
+        super(false);
         _codecs = codecs;
     }
 
     /**
-     * A new module that does not leave a bean stock when its codec is missing
-     * or not usable: databind's first use of the bean fails with an exception
-     * that names the codec. A bean or property that Blackbird does not support
-     * stays stock also with this module. The generator reports those.
+     * A new module like {@link BlackbirdModule#strict()}, which also fails for
+     * a bean whose codec is missing or not usable.
      */
-    public PrebakedBlackbirdModule failOnMissingCodec() {
+    @Override
+    public PrebakedBlackbirdModule strict() {
         return new PrebakedBlackbirdModule(true);
     }
 
@@ -63,11 +60,7 @@ public final class PrebakedBlackbirdModule extends BlackbirdModule
 
     @Override
     public void setupModule(SetupContext context) {
-        // Codecs are class files of Java 25; they need no emitter, also
-        // in a native image.
-        if (Runtime.version().feature() < 25) {
-            throw _cannotRegister(_requiresJava25(), null);
-        }
+        _checkJava25();
         context.addDeserializerModifier(new BBDeserializerModifier(_codecs));
         context.addSerializerModifier(new BBSerializerModifier(_codecs));
     }
@@ -84,6 +77,6 @@ public final class PrebakedBlackbirdModule extends BlackbirdModule
     }
 
     private Object readResolve() {
-        return new PrebakedBlackbirdModule(_failOnMissing);
+        return new PrebakedBlackbirdModule(_strict);
     }
 }

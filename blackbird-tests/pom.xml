@@ -169,6 +169,27 @@ jar on older JDKs. This module is test-only and is never published.</description
           </systemPropertyVariables>
         </configuration>
         <executions>
+          <execution>
+            <id>default-test</id>
+            <configuration>
+              <excludedGroups>lenient | lenient-hidden</excludedGroups>
+            </configuration>
+          </execution>
+          <!-- Without strict mode, the tests of what then stays stock. Those
+               tagged lenient-hidden need it only with HIDDEN codecs. -->
+          <execution>
+            <id>lenient</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <reportsDirectory>${project.build.directory}/surefire-reports-lenient</reportsDirectory>
+              <groups>lenient | lenient-hidden</groups>
+              <systemPropertyVariables>
+                <tools.jackson.module.blackbird.failOnCodegenError>false</tools.jackson.module.blackbird.failOnCodegenError>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
           <!-- The suite again, with the mappers of DifferentialTestBase and BlackbirdInjectionTestBase using STATIC
                (prebaked-style) codecs, emitted and defined in this JVM on demand
                (testutil.StaticCodecsTestMode). The default execution stays HIDDEN. -->
@@ -179,6 +200,7 @@ jar on older JDKs. This module is test-only and is never published.</description
             </goals>
             <configuration>
               <reportsDirectory>${project.build.directory}/surefire-reports-static</reportsDirectory>
+              <excludedGroups>lenient</excludedGroups>
               <systemPropertyVariables>
                 <tools.jackson.module.blackbird.test.staticCodecs>true</tools.jackson.module.blackbird.test.staticCodecs>
               </systemPropertyVariables>

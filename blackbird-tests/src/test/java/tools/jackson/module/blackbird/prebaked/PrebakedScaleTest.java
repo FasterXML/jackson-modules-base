@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -89,7 +90,7 @@ public class PrebakedScaleTest
         PrebakedCodecGenerator.Result r = Prebake.generate(JsonMapper.builder().build(),
                 types, (t, reason) -> fail(t + ": " + reason));
         assertEquals(2 * n, r.classNames().size());
-        assertEquals(2 * n, r.files().size());
+        assertEquals(2 * n, Prebake.classFiles(r).size());
         assertRun(beans, r, List.of(types.get(0), types.get(n / 2), types.get(n - 1)),
                 "{\"a\":7,\"s\":\"x\"}");
     }
@@ -97,6 +98,7 @@ public class PrebakedScaleTest
     // A method of the class would be over Blackbird's size limit: no codec,
     // and the call succeeds.
     @Test
+    @Tag("lenient")
     public void tooManyProperties() throws Exception {
         List<String> reasons = new ArrayList<>();
         assertEquals(Set.of(), wide("scale.gen.Many", 400, 20, reasons).classNames());
@@ -107,6 +109,7 @@ public class PrebakedScaleTest
 
     // Also one over the 64 KiB per method that the ClassFile API refuses.
     @Test
+    @Tag("lenient")
     public void farTooManyProperties() throws Exception {
         List<String> reasons = new ArrayList<>();
         assertEquals(Set.of(), wide("scale.gen.Huge", 4000, 6, reasons).classNames());
@@ -152,8 +155,8 @@ public class PrebakedScaleTest
         }
         PrebakedCodecGenerator.Result r = Prebake.generate(JsonMapper.builder().build(),
                 types, (t, reason) -> fail(t + ": " + reason));
-        assertEquals(2 * names.size(), r.files().size());
-        for (Map.Entry<String, byte[]> f : r.files().entrySet()) {
+        assertEquals(2 * names.size(), Prebake.classFiles(r).size());
+        for (Map.Entry<String, byte[]> f : Prebake.classFiles(r).entrySet()) {
             for (String part : f.getKey().split("/")) {
                 assertTrue(part.getBytes(StandardCharsets.UTF_8).length <= 255, part);
             }
@@ -169,7 +172,7 @@ public class PrebakedScaleTest
     // and written as plain Jackson does, with both codecs used.
     private static void assertRun(BytesLoader beans, PrebakedCodecGenerator.Result r,
             List<Type> sample, String json) {
-        r.files().forEach((path, bytes) -> beans.add(
+        Prebake.classFiles(r).forEach((path, bytes) -> beans.add(
                 path.substring(0, path.length() - ".class".length()).replace('/', '.'), bytes));
         assertRunWith(r, sample, json);
     }

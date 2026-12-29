@@ -48,12 +48,17 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
         // reflective gates can throw for exotic classes (a bean from a foreign
         // classloader with inconsistent InnerClasses metadata raises
         // IncompatibleClassChangeError from getEnclosingClass), and an
-        // acceleration modifier must never break a bean stock databind handles.
+        // acceleration modifier must not break a bean stock databind handles,
+        // except in strict mode.
         try {
             return doModify(config, beanDescRef, deserializer);
         } catch (RuntimeException | LinkageError e) {
             CodegenFallbacks.gateFailure(beanDescRef.getBeanClass(), e);
             _staticCodecs.failed(beanDescRef.getBeanClass(), Direction.DESERIALIZER, e);
+            if (_staticCodecs.strict()) {
+                throw StaticCodecs.StrictModeException.of(beanDescRef.getBeanClass(),
+                        Direction.DESERIALIZER, e);
+            }
             return deserializer;
         }
     }

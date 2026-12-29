@@ -186,7 +186,7 @@ public class PrebakedNonPublicTest
                     && u.typeName().equals(ProtectedMembers.class.getName())
                     && "v".equals(u.propertyName())), r.unaccelerated().toString());
         }
-        r.files().forEach((name, bytes) -> {
+        Prebake.classFiles(r).forEach((name, bytes) -> {
             Path file = dir.resolve(name);
             try {
                 Files.createDirectories(file.getParent());

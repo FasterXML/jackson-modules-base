@@ -23,7 +23,9 @@ abstract class BlackbirdInjectionTestBase
         // this for every test class. Outside Maven (an IDE) this takes
         // effect only if it runs before Blackbird's codegen classes first
         // load, which read the property once.
-        System.setProperty("tools.jackson.module.blackbird.failOnCodegenError", "true");
+        if (System.getProperty("tools.jackson.module.blackbird.failOnCodegenError") == null) {
+            System.setProperty("tools.jackson.module.blackbird.failOnCodegenError", "true");
+        }
     }
 
     protected static Harness newHarness() {

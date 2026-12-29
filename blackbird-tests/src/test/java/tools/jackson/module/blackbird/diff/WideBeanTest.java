@@ -12,6 +12,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.blackbird.BlackbirdModule;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -31,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * {@link ClassFileEmitters#MAX_METHOD_BYTES}, that wide beans do generate up
  * to near that limit, and that wider ones are demoted.
  */
+@Tag("lenient-hidden")
 public class WideBeanTest extends DifferentialTestBase
 {
     @TempDir
@@ -136,5 +141,17 @@ public class WideBeanTest extends DifferentialTestBase
         Class<?> narrow = wideBean(20);
         assertSameRead(m, document(20), narrow);
         assertGeneratedReader(m.blackbird(), narrow);
+    }
+
+    @Test
+    public void wideBeanFailsInStrictMode() throws Exception {
+        Class<?> type = wideBean(260);
+        ObjectMapper strict = JsonMapper.builder().addModule(new BlackbirdModule().strict())
+                .build();
+        for (int i = 0; i < 2; i++) {
+            RuntimeException e = assertThrows(IllegalStateException.class,
+                    () -> strict.readValue(document(260), type));
+            assertTrue(e.getMessage().contains(type.getName()), e.getMessage());
+        }
     }
 }

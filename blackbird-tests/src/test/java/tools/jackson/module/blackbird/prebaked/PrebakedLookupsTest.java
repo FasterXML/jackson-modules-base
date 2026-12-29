@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
@@ -32,6 +33,7 @@ import tools.jackson.module.blackbird.testutil.Prebake;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** PrebakedCodecs records, per bean class and direction, whether a prebaked codec was found. */
+@Tag("lenient")
 public class PrebakedLookupsTest
 {
     public static class Other {
@@ -222,15 +224,15 @@ public class PrebakedLookupsTest
         }
     }
 
-    // failOnMissingCodec(): a missing codec stops the use of the bean, also
+    // strict(): a missing codec stops the use of the bean, also
     // in a module read back from a JDK stream; a type that Blackbird does not
     // support does not.
     @Test
-    public void failOnMissingCodec() throws Exception {
+    public void strict() throws Exception {
         bake();
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
-            out.writeObject(BlackbirdModule.withPrebakedCodecs().failOnMissingCodec());
+            out.writeObject(BlackbirdModule.withPrebakedCodecs().strict());
         }
         PrebakedBlackbirdModule readBack;
         try (ObjectInputStream in = new ObjectInputStream(
@@ -238,7 +240,7 @@ public class PrebakedLookupsTest
             readBack = (PrebakedBlackbirdModule) in.readObject();
         }
         for (PrebakedBlackbirdModule module : List.of(
-                BlackbirdModule.withPrebakedCodecs().failOnMissingCodec(), readBack)) {
+                BlackbirdModule.withPrebakedCodecs().strict(), readBack)) {
             try (URLClassLoader owner = Prebake.owner(dir)) {
                 ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
                 Object good = mapper.readValue("{\"n\":3}",

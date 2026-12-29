@@ -437,7 +437,7 @@ public class GenerateAnyTypeTest
         Map<String, byte[]> files = Map.copyOf(r.files());
         KeepsContext.kept.findValueSerializer(Late.class);
         assertEquals(files.keySet(), r.files().keySet());
-        assertEquals(r.classNames().size(), r.files().size());
+        assertEquals(r.classNames().size(), Prebake.classFiles(r).size());
     }
 
     // Types whose walk recurses without end: each costs only its own codecs.

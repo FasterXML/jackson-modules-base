@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.UnaryOperator;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -36,6 +37,7 @@ import static tools.jackson.module.blackbird.testutil.Outcomes.attempt;
  * throws nothing, and changes nothing for the other beans; only the JVM's
  * own errors are rethrown.
  */
+@Tag("lenient")
 public class PrebakedFailsClosedTest
 {
     public static class A {

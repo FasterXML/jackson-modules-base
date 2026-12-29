@@ -7,7 +7,9 @@ import tools.jackson.databind.BeanProperty;
 import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.ser.BeanSerializer;
+import tools.jackson.databind.jsontype.TypeSerializer;
 import tools.jackson.databind.ser.bean.BeanSerializerBase;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 
@@ -33,6 +35,10 @@ final class BBWriterPlaceholder extends BeanSerializer
 
     private volatile ValueSerializer<Object> _codec;
 
+    // Strict mode: why resolution failed. Databind drops this placeholder
+    // then, but a type in a cycle with this one can keep it.
+    private volatile Throwable _failure;
+
     // Set (to _original) once resolution generated no writer
     private volatile BeanSerializerBase _stock;
 
@@ -44,6 +50,26 @@ final class BBWriterPlaceholder extends BeanSerializer
 
     @Override
     public void resolve(SerializationContext ctxt) {
+        if (!_staticCodecs.strict()) {
+            resolveCodec(ctxt);
+            return;
+        }
+        try {
+            resolveCodec(ctxt);
+        } catch (Throwable e) {
+            _failure = e;
+            throw e;
+        }
+    }
+
+    private void checkResolved() {
+        Throwable failure = _failure;
+        if (failure != null) {
+            throw StaticCodecs.StrictModeException.of(handledType(), Direction.SERIALIZER, failure);
+        }
+    }
+
+    private void resolveCodec(SerializationContext ctxt) {
         CodegenDebug.log(() -> "writer resolve " + handledType().getName());
         super.resolve(ctxt);
         ValueSerializer<Object> codec = BBWriterFactory.tryGenerate(this, _props, _filteredProps,
@@ -60,6 +86,7 @@ final class BBWriterPlaceholder extends BeanSerializer
     // demoted, the original serializer) takes its place.
     @Override
     public ValueSerializer<?> createContextual(SerializationContext ctxt, BeanProperty property) {
+        checkResolved();
         ValueSerializer<?> contextual = super.createContextual(ctxt, property);
         if (contextual != this) {
             return contextual;
@@ -78,7 +105,15 @@ final class BBWriterPlaceholder extends BeanSerializer
         if (codec != null) {
             codec.serialize(value, g, ctxt);
         } else {
+            checkResolved();
             super.serialize(value, g, ctxt);
         }
+    }
+
+    @Override
+    public void serializeWithType(Object value, JsonGenerator g, SerializationContext ctxt,
+            TypeSerializer typeSer) {
+        checkResolved();
+        super.serializeWithType(value, g, ctxt, typeSer);
     }
 }
