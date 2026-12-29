@@ -161,8 +161,9 @@ name.
 For a named module, a compiler other than `javac`, or classes that `javac` does
 not compile (for example Kotlin), run the generator after the compilation. Use
 the class path or module path of the application. The arguments are the
-directory of the classes and the names of the classes that have
-`@PrebakeCodecs`:
+directory of the classes and the names of all classes in it that have
+`@PrebakeCodecs`. The command replaces all codecs in the directory, also those
+that `javac` wrote:
 
 ```
 java -cp <class path> tools.jackson.module.blackbird.PrebakedCodecGenerator \

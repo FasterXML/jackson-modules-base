@@ -581,6 +581,9 @@ final class BBReaderFactory
         Class<?> raw = prop.getType().getRawClass();
         Method setter = setterOf(prop, raw);
         Field field = (setter == null && builderClass == null) ? fieldOf(prop, raw) : null;
+        if (setter == null && (field == null || Modifier.isFinal(field.getModifiers()))) {
+            return stock(prop, NO_STORE);
+        }
         Link link = (setter != null) ? StaticLinkage.setter(setter, beanClass)
                 : (field != null) ? StaticLinkage.fieldPut(field, beanClass) : null;
         if (link == null) {
@@ -671,6 +674,8 @@ final class BBReaderFactory
     }
 
     private static final String NO_ACCESS = StaticCodecs.NO_SETTER;
+    // Also stock in HIDDEN, unlike NO_ACCESS.
+    private static final String NO_STORE = "no setter or non-final field of the property's type";
     private static final String NOT_FLUENT = "builder setter returns neither void nor the builder";
     private static final String POLYMORPHIC = "polymorphic value";
 

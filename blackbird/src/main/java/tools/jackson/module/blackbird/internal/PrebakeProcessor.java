@@ -110,7 +110,8 @@ public final class PrebakeProcessor extends AbstractProcessor
             try (CompilationLoader loader = new CompilationLoader(filer, classesDir)) {
                 thread.setContextClassLoader(loader);
                 Method bake = loader.loadClass(PACKAGE + "PrebakedCodecGenerator")
-                        .getDeclaredMethod("bake", Path.class, List.class, BiConsumer.class);
+                        .getDeclaredMethod("bakeCompiled", Path.class, List.class,
+                                BiConsumer.class);
                 bake.setAccessible(true);
                 Collections.sort(_compiled);
                 bake.invoke(null, classesDir, _compiled,

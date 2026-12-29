@@ -128,6 +128,21 @@ public class PrebakeProcessorTest
         assertEquals(2, compile(dir, ORDER, orders).codecs().size());
     }
 
+    // It is not even initialized.
+    @Test
+    public void classThatNoLongerAsksIsLeftOut(@TempDir Path dir) throws Exception {
+        String orders = mapper("@PrebakeCodecs(Order.class)", "return new JsonMapper();");
+        String customers = orders.replace("Order.class", "Customer.class")
+                .replace("class Mappers", "class Customers");
+        String customer = "package app; public record Customer(int id) { }";
+        assertEquals(4, compile(dir, ORDER, orders, customer, customers).codecs().size());
+        assertTrue(compile(dir, "package app; public class Customers {"
+                + " static final int PORT = Integer.parseInt(\"no config\"); }").success());
+        Compiled c = compile(dir, ORDER, orders);
+        assertTrue(c.success(), c.toString());
+        assertEquals(2, c.codecs().size(), c.toString());
+    }
+
     @Test
     public void failureOfTheMapperFailsTheCompilation(@TempDir Path dir) throws Exception {
         Compiled c = compile(dir, ORDER, mapper("@PrebakeCodecs(Order.class)",

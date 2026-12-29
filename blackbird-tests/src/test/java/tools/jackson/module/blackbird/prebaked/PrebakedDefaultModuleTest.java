@@ -90,6 +90,24 @@ public class PrebakedDefaultModuleTest
         }
     }
 
+    public static class Entity<T> {
+        private T id;
+        public T getId() { return id; }
+        public void setId(T v) { id = v; }
+    }
+
+    public static class Named extends Entity<String> { public String name; }
+
+    // The setter of id takes an Object, so a generated codec leaves id stock too.
+    @Test
+    public void propertyThatIsStockInBothIsShipped(@TempDir Path dir) throws Exception {
+        PrebakedCodecGenerator.generate(new JsonMapper(), List.of(Named.class)).writeTo(dir);
+        try (URLClassLoader app = Prebake.owner(dir)) {
+            assertCodecs(true, JsonMapper.builder().addModule(new BlackbirdModule()).build(),
+                    Prebake.in(app, Named.class));
+        }
+    }
+
     @Test
     public void loaderThatRefusesTheMarker(@TempDir Path dir) throws Exception {
         URL[] urls = { Prebake.testClasses() };

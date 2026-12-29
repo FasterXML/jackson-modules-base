@@ -249,7 +249,7 @@ public final class PrebakedCodecGenerator
                     + " name of each class with @PrebakeCodecs");
         }
         boolean[] failed = { false };
-        bake(Path.of(args[0]), List.of(args).subList(1, args.length), (kind, message) -> {
+        bake(Path.of(args[0]), List.of(args).subList(1, args.length), List.of(), (kind, message) -> {
             failed[0] |= kind.equals("ERROR");
             System.out.println(kind + ": " + message);
         });
@@ -259,20 +259,25 @@ public final class PrebakedCodecGenerator
         }
     }
 
-    // Also called by PrebakeProcessor, by reflection from another class loader:
-    // only the JDK's types, and the names of Diagnostic.Kind.
-    static void bake(Path classesDir, List<String> classNames,
+    // Called by PrebakeProcessor, by reflection from another class loader: only
+    // the JDK's types, and the names of Diagnostic.Kind. A compilation can leave
+    // out some of the classes that asked before. The files of all of them are
+    // replaced, since their types can be new.
+    static void bakeCompiled(Path classesDir, List<String> classNames,
+            BiConsumer<String, String> report) throws IOException {
+        bake(classesDir, classNames, PrebakedFiles.requesters(classesDir), report);
+    }
+
+    private static void bake(Path classesDir, List<String> classNames, List<String> earlier,
             BiConsumer<String, String> report) throws IOException {
         Map<String, byte[]> classFiles = new TreeMap<>();
         Set<String> codecs = new TreeSet<>();
         boolean failed = false;
-        // A compilation can leave out some of the classes that asked before. The
-        // files of all of them are replaced, since their types can be new.
         Set<String> requesters = new TreeSet<>(classNames);
-        requesters.addAll(PrebakedFiles.requesters(classesDir));
+        requesters.addAll(earlier);
         for (String name : List.copyOf(requesters)) {
             try {
-                Class<?> cls = Class.forName(name, true,
+                Class<?> cls = Class.forName(name, false,
                         Thread.currentThread().getContextClassLoader());
                 PrebakeCodecs prebake = cls.getAnnotation(PrebakeCodecs.class);
                 if (prebake == null && !classNames.contains(name)) {

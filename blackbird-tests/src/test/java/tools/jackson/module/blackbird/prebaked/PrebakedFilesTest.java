@@ -131,6 +131,20 @@ public class PrebakedFilesTest
     }
 
     @Test
+    public void mainLeavesOutAClassThatIsNotGiven(@TempDir Path dir) throws Exception {
+        String name = TwoMapper.class.getName();
+        Path cls = dir.resolve(name.replace('.', '/') + ".class");
+        Files.createDirectories(cls.getParent());
+        try (InputStream in = TwoMapper.class.getResourceAsStream("PrebakedFilesTest$TwoMapper.class")) {
+            Files.copy(in, cls);
+        }
+        PrebakedCodecGenerator.main(new String[] { dir.toString(), OneMapper.class.getName(), name });
+        PrebakedCodecGenerator.main(new String[] { dir.toString(), OneMapper.class.getName() });
+        Files.delete(cls);
+        assertEquals(generate(One.class).files().keySet(), files(dir));
+    }
+
+    @Test
     public void mainFailsAndWritesNothing(@TempDir Path dir) throws Exception {
         assertThrows(IllegalStateException.class, () -> PrebakedCodecGenerator.main(new String[] {
                 dir.toString(), OneMapper.class.getName(), NoSupplier.class.getName() }));
