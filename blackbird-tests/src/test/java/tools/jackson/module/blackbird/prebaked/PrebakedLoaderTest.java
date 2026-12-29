@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.function.BiFunction;
 
@@ -200,10 +201,10 @@ public class PrebakedLoaderTest
     }
 
     // At build time: a bean whose own loader has another copy of the type its
-    // (inherited) getter returns. The build JVM does not use the writer, so
-    // it is not shipped, and is reported.
+    // (inherited) getter returns. The writer leaves that property to stock, so
+    // it links neither copy and is shipped.
     @Test
-    public void codecNotUsedAtBuildTimeIsNotShipped() throws Exception {
+    public void propertyOfAnotherLoadersTypeStaysStock() throws Exception {
         copy(KidGetterBean.class);
         copy(Kid.class);
         try (ChildFirstLoader loader = new ChildFirstLoader("own-copy",
@@ -213,12 +214,12 @@ public class PrebakedLoaderTest
             List<String> reasons = new ArrayList<>();
             StaticCodecGenerator.Result r = StaticCodecGenerator.generate(
                     JsonMapper.builder().build(), List.of(bean), (t, why) -> reasons.add(why));
-            assertEquals(List.of("no SERIALIZER codec for " + bean.getName()
-                    + ": its class loader resolves a class it links to another class"), reasons);
+            assertEquals(List.of(), reasons);
             List<String> writers = r.classNames().entrySet().stream()
                     .filter(e -> e.getKey().contains(".BBWriter_")).map(Map.Entry::getValue)
                     .toList();
-            assertEquals(List.of(Kid.class.getName()), writers, r.classNames().toString());
+            assertEquals(Set.of(bean.getName(), Kid.class.getName()), Set.copyOf(writers),
+                    r.classNames().toString());
             assertEquals(r.classNames().size(), r.files().size());
         }
     }

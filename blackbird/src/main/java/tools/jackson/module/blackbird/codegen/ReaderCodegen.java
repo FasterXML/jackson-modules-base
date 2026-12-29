@@ -41,7 +41,13 @@ import tools.jackson.module.blackbird.internal.GeneratedReaderBase;
  */
 public final class ReaderCodegen
 {
-    public enum Kind { STRING, INT, LONG, BOOLEAN, CHILD, STOCK }
+    /**
+     * How the generated code handles a property. CHILD: a bean value, given to
+     * its codec. VALUE: any other value, given to its (de)serializer. Both
+     * access the member directly and have a call site of their own. STOCK:
+     * left to the stock property as a whole.
+     */
+    public enum Kind { STRING, INT, LONG, DOUBLE, BOOLEAN, CHILD, VALUE, STOCK }
 
     // How a generated codec treats an active view. NONE: views cannot affect
     // this bean (the stock (de)serializer would ignore them too), no view code.
@@ -71,6 +77,10 @@ public final class ReaderCodegen
         public GenProp(String name, Kind kind, SettableBeanProperty stock, Class<?> type,
                 ValueDeserializer<?> child, MethodHandle handle, Link link) {
             this(name, kind, stock, type, child, handle, link, false);
+        }
+
+        GenProp asStock() {
+            return new GenProp(name, Kind.STOCK, stock, type, null, null, null, required);
         }
     }
 
@@ -131,8 +141,39 @@ public final class ReaderCodegen
     record Plan(String className, List<GenProp> props, String[] stockName,
             String[] childName, String[] handleName, Mode mode, boolean injectables,
             ViewStrategy views, int[] matchArms, String[] localNames, boolean inputNames,
-            StaticLinkage.Form staticForm)
+            StaticLinkage.Form staticForm, boolean fillAbsent)
     {
+        // What to emit, in order of preference: a form with a method over the
+        // size limit gives way to the next. The plan key covers them all.
+        List<Plan> forms() {
+            List<Plan> forms = new ArrayList<>(3);
+            forms.add(this);
+            Plan smallest = this;
+            if (props.stream().anyMatch(p -> p.kind() == Kind.VALUE)) {
+                smallest = withStockValues();
+                forms.add(smallest);
+            }
+            if (mode == Mode.RECORD) {
+                forms.add(new Plan(className, smallest.props, stockName, childName,
+                        smallest.handleName, mode, injectables, views, matchArms, localNames,
+                        inputNames, staticForm, false));
+            }
+            return forms;
+        }
+
+        private Plan withStockValues() {
+            List<GenProp> arms = new ArrayList<>(props);
+            String[] stores = handleName.clone();
+            for (int i = 0; i < stores.length; i++) {
+                if (arms.get(i).kind() == Kind.VALUE) {
+                    arms.set(i, arms.get(i).asStock());
+                    stores[i] = null;
+                }
+            }
+            return new Plan(className, arms, stockName, childName, stores, mode, injectables,
+                    views, matchArms, localNames, inputNames, staticForm, fillAbsent);
+        }
+
         boolean hasStore(int i) {
             return (staticForm == null) ? props.get(i).handle() != null : handleName[i] != null;
         }
@@ -159,7 +200,6 @@ public final class ReaderCodegen
         String[] stockName = new String[props.size()];
         String[] childName = new String[props.size()];
         String[] handleName = new String[props.size()];
-        StringJoiner layout = new StringJoiner(",");
         Mode mode = construction.mode();
         for (int i = 0; i < props.size(); i++) {
             GenProp gp = props.get(i);
@@ -170,7 +210,6 @@ public final class ReaderCodegen
                 throw new IllegalStateException("no store handle for " + gp.kind()
                         + " property '" + gp.name() + "' of " + beanClass.getName());
             }
-            layout.add(gp.name() + "=" + gp.kind());
             stockName[i] = dataName(classData, gp.name() + "Prop");
             classData.put(stockName[i], gp.stock());
             if (gp.child() != null) {
@@ -195,13 +234,18 @@ public final class ReaderCodegen
         // A hidden class must be named in its define context's package.
         String className = definer.lookupClass().getPackageName()
                 + ".BBReader_" + codecName(beanClass);
-        byte[] bytes = ClassFileEmitters.emit(new Plan(className, props, stockName, childName,
-                handleName, mode, injectables, views, matchArms, localNames,
-                beanProps.hasAliases() || beanProps.isCaseInsensitive(), null));
-        if (bytes == null) {
+        ClassFileEmitters.Emitted<Plan> emitted = ClassFileEmitters.emit(new Plan(className,
+                props, stockName, childName, handleName, mode, injectables, views, matchArms,
+                localNames, beanProps.hasAliases() || beanProps.isCaseInsensitive(), null, true));
+        if (emitted == null) {
             CodegenDebug.log("reader gate: a generated method is over "
                     + ClassFileEmitters.MAX_METHOD_BYTES + " bytes");
             return null;
+        }
+        byte[] bytes = emitted.bytes();
+        StringJoiner layout = new StringJoiner(",");
+        for (GenProp gp : emitted.plan().props()) {
+            layout.add(gp.name() + "=" + gp.kind());
         }
         CodegenDump.dump(beanClass, "reader", bytes);
         // No ClassOption.STRONG: the codec instance held by the mapper's
@@ -308,7 +352,7 @@ public final class ReaderCodegen
                 + "|data=" + form.key();
         String className = StaticLinkage.className("BBReader", beanClass, key);
         Plan plan = new Plan(className, props, stockName, childName, handleName, mode,
-                injectables, views, matchArms, localNames, inputNames, form);
+                injectables, views, matchArms, localNames, inputNames, form, true);
         return (ValueDeserializer<Object>) codecs.codec(new StaticCodecs.Plan(beanClass,
                 Direction.DESERIALIZER, key,
                 className, plan,

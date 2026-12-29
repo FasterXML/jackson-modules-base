@@ -65,7 +65,7 @@ public class LinkageBuildersRecordsTest extends LinkageTestBase
                 "{\"text\":{\"value\":{}}}");
         roundTrip(m, new BoxRec<>("raw", 4));
         assertSameReads(m, BoxRec.class, "{\"value\":{\"a\":1},\"n\":2}");
-        assertArms(readerLayout(m, BoxRec.class), "n=INT", "value=STOCK");
-        assertArms(writerLayout(m, BoxRec.class), "n=INT", "value=STOCK");
+        assertArms(readerLayout(m, BoxRec.class), "n=INT", "value=VALUE");
+        assertArms(writerLayout(m, BoxRec.class), "n=INT", "value=VALUE");
     }
 }

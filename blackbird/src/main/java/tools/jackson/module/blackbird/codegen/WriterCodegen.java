@@ -22,6 +22,7 @@ import tools.jackson.module.blackbird.codegen.ReaderCodegen.ViewStrategy;
 import tools.jackson.module.blackbird.codegen.StaticLinkage.Link;
 import tools.jackson.module.blackbird.internal.CodecArguments;
 import tools.jackson.module.blackbird.internal.GeneratedWriterBase;
+import tools.jackson.module.blackbird.internal.ValueWriter;
 
 /**
  * Defines the hidden-class serializer for one bean: assembles the class data
@@ -38,15 +39,23 @@ import tools.jackson.module.blackbird.internal.GeneratedWriterBase;
  */
 public final class WriterCodegen
 {
-    public enum WKind { STRING, INT, LONG, BOOLEAN, CHILD, STOCK }
+    /** See {@link ReaderCodegen.Kind}. */
+    public enum WKind { STRING, INT, LONG, DOUBLE, BOOLEAN, CHILD, VALUE, STOCK }
 
     // handle loads the property value from the bean, erased to (Object)eV
     // (a getter call or a field read); null for STOCK. link: STATIC linkage's
-    // access, in place of handle. child: the generated writer of the value (in
-    // STATIC, any bean serializer).
+    // access, in place of handle. child: the serializer of a CHILD or VALUE,
+    // or null when stock finds it by the value's class. skipNull: a null value
+    // writes nothing.
     public record GenWProp(WKind kind, PropertyWriter stock,
-            SerializableString name, BeanSerializerBase child, MethodHandle handle,
-            Link link) {}
+            SerializableString name, ValueSerializer<Object> child, MethodHandle handle,
+            Link link, boolean skipNull)
+    {
+        // CHILD or VALUE
+        boolean callsSerializer() {
+            return kind == WKind.CHILD || kind == WKind.VALUE;
+        }
+    }
 
     /**
      * Everything the bytecode emitter needs; the String arrays hold the
@@ -60,14 +69,20 @@ public final class WriterCodegen
     record Plan(String className, List<GenWProp> props, String[] stockName,
             String[] nameName, String[] childName, String[] selfName, String[] handleName,
             ViewStrategy views, boolean includeByDefault, boolean nativePolyWrites,
-            StaticLinkage.Form staticForm) {}
-
-    /**
-     * The binary name of the class that holds the write helpers of the HIDDEN
-     * writers, defined once in this package before the first of them (STATIC
-     * writers call {@code internal.WriteHelpers}).
-     */
-    static final String HELPERS_CLASS = WriterCodegen.class.getPackageName() + ".WriteHelpers";
+            StaticLinkage.Form staticForm)
+    {
+        // As ReaderCodegen.Plan.forms()
+        List<Plan> forms() {
+            if (props.stream().noneMatch(p -> p.kind() == WKind.VALUE)) {
+                return List.of(this);
+            }
+            List<GenWProp> arms = new ArrayList<>(props);
+            arms.replaceAll(p -> (p.kind() != WKind.VALUE) ? p
+                    : new GenWProp(WKind.STOCK, p.stock(), null, null, null, null, false));
+            return List.of(this, new Plan(className, arms, stockName, nameName, childName, selfName,
+                    handleName, views, includeByDefault, nativePolyWrites, staticForm));
+        }
+    }
 
     private WriterCodegen() {}
 
@@ -87,11 +102,9 @@ public final class WriterCodegen
         String[] childName = new String[props.size()];
         String[] selfName = new String[props.size()];
         String[] handleName = new String[props.size()];
-        StringJoiner layout = new StringJoiner(",");
         for (int i = 0; i < props.size(); i++) {
             GenWProp p = props.get(i);
             String base = p.stock().getName();
-            layout.add(base + "=" + p.kind());
             stockName[i] = ReaderCodegen.dataName(classData, base + "Writer");
             classData.put(stockName[i], p.stock());
             if (p.name() != null) {
@@ -101,9 +114,10 @@ public final class WriterCodegen
             if (p.child() != null) {
                 childName[i] = ReaderCodegen.dataName(classData, base + "Codec");
                 classData.put(childName[i], p.child());
-                selfName[i] = ReaderCodegen.dataName(classData, base + "Self");
-                classData.put(selfName[i], GeneratedWriterBase.selfReferenceWriter(
-                        (BeanPropertyWriter) p.stock()));
+            }
+            if (p.callsSerializer()) {
+                selfName[i] = ReaderCodegen.dataName(classData, base + "Value");
+                classData.put(selfName[i], new ValueWriter((BeanPropertyWriter) p.stock()));
             }
             if (p.handle() != null) {
                 handleName[i] = ReaderCodegen.dataName(classData, base + "Get");
@@ -111,17 +125,22 @@ public final class WriterCodegen
             }
         }
 
-        HelpersHolder.ensureDefined();
         MethodHandles.Lookup definer = MethodHandles.lookup();
         // A hidden class must be named in its define context's package.
         String className = definer.lookupClass().getPackageName()
                 + ".BBWriter_" + ReaderCodegen.codecName(beanClass);
-        byte[] bytes = ClassFileEmitters.emit(new Plan(className, props, stockName, nameName,
-                childName, selfName, handleName, views, includeByDefault, nativePolyWrites, null));
-        if (bytes == null) {
+        ClassFileEmitters.Emitted<Plan> emitted = ClassFileEmitters.emit(new Plan(className,
+                props, stockName, nameName, childName, selfName, handleName, views,
+                includeByDefault, nativePolyWrites, null));
+        if (emitted == null) {
             CodegenDebug.log("writer gate: a generated method is over "
                     + ClassFileEmitters.MAX_METHOD_BYTES + " bytes");
             return null;
+        }
+        byte[] bytes = emitted.bytes();
+        StringJoiner layout = new StringJoiner(",");
+        for (GenWProp p : emitted.plan().props()) {
+            layout.add(p.stock().getName() + "=" + p.kind());
         }
         CodegenDump.dump(beanClass, "writer", bytes);
         // Module-context defines never legitimately fail: any throw here is a
@@ -174,12 +193,14 @@ public final class WriterCodegen
             }
             if (p.child() != null) {
                 childName[i] = field(fieldNames, fieldTypes, data, "c" + i,
-                        BeanSerializerBase.class, p.child());
-                selfName[i] = field(fieldNames, fieldTypes, data, "s" + i,
-                        BeanPropertyWriter.class,
-                        GeneratedWriterBase.selfReferenceWriter((BeanPropertyWriter) p.stock()));
+                        ValueSerializer.class, p.child());
             }
-            arms.append('|').append(i).append(':').append(p.kind());
+            if (p.callsSerializer()) {
+                selfName[i] = field(fieldNames, fieldTypes, data, "v" + i, ValueWriter.class,
+                        new ValueWriter((BeanPropertyWriter) p.stock()));
+            }
+            arms.append('|').append(i).append(':').append(p.kind())
+                    .append(p.skipNull() ? ":skipNull" : "");
             if (p.link() != null) {
                 handleName[i] = "get" + i;
                 links.put(handleName[i], p.link());
@@ -227,45 +248,5 @@ public final class WriterCodegen
     static boolean hasDeclaredViews(GenWProp prop) {
         return prop.stock() instanceof BeanPropertyWriter bpw
                 && bpw.getViews() != null && bpw.getViews().length > 0;
-    }
-
-    // A normal class, not a hidden one, so that the hidden writers can name
-    // it. It is defined at most once per class loader of Blackbird (a second
-    // define of the same name would fail), on first use rather than in a
-    // static initializer: a failed attempt (say, a throwable from deep in a
-    // recursive resolution) must not leave the class unusable for every
-    // later writer, so the next generation tries again.
-    private static final class HelpersHolder
-    {
-        private static volatile Class<?> _defined;
-
-        static void ensureDefined() throws IllegalAccessException {
-            if (_defined == null) {
-                define();
-            }
-        }
-
-        private static synchronized void define() throws IllegalAccessException {
-            if (_defined == null) {
-                byte[] bytes = ClassFileEmitters.emitWriteHelpers();
-                CodegenDump.dump(HELPERS_CLASS, bytes);
-                try {
-                    _defined = MethodHandles.lookup().defineClass(bytes);
-                } catch (LinkageError e) {
-                    // An earlier attempt may have defined the class and then
-                    // failed before recording it: use that definition.
-                    _defined = _alreadyDefined(e);
-                }
-            }
-        }
-
-        private static Class<?> _alreadyDefined(LinkageError defineFailure) {
-            try {
-                return Class.forName(HELPERS_CLASS, false, WriterCodegen.class.getClassLoader());
-            } catch (ClassNotFoundException | LinkageError e) {
-                defineFailure.addSuppressed(e);
-                throw defineFailure;
-            }
-        }
     }
 }

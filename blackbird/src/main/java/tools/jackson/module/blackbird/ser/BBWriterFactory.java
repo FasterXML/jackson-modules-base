@@ -56,6 +56,7 @@ final class BBWriterFactory
             WKind.STRING, StringSerializer.class,
             WKind.INT, NumberSerializers.IntegerSerializer.class,
             WKind.LONG, NumberSerializers.LongSerializer.class,
+            WKind.DOUBLE, NumberSerializers.DoubleSerializer.class,
             WKind.BOOLEAN, BooleanSerializer.class);
 
     private BBWriterFactory() {}
@@ -220,9 +221,9 @@ final class BBWriterFactory
     // A generated arm writes the value directly, so every per-property
     // feature of BeanPropertyWriter.serializeAsProperty that it skips must be
     // absent: a value type serializer (polymorphic values, default typing),
-    // an applied view, suppression of nulls or values, and, for values that
-    // can be null, a null serializer other than the default one (the arm
-    // writes JSON null itself).
+    // an applied view, suppression of values, and, for values that can be
+    // null, a null serializer other than the default one (the arm writes JSON
+    // null itself, or nothing when nulls are suppressed).
     // beanClass: STATIC linkage, which links the member (StaticLinkage)
     // instead of unreflecting it; null for a writer generated at run time.
     private static GenWProp classify(PropertyWriter writer, Class<?> beanClass) {
@@ -230,7 +231,7 @@ final class BBWriterFactory
             return stock(writer);
         }
         BeanPropertyWriter bpw = (BeanPropertyWriter) writer;
-        if (bpw.willSuppressNulls() || bpw.getSuppressableValue() != null
+        if (bpw.getSuppressableValue() != null
                 || bpw.getTypeSerializer() != null || bpw.getApplyView() != null) {
             return stock(writer);
         }
@@ -264,9 +265,15 @@ final class BBWriterFactory
         } catch (IllegalAccessException | RuntimeException e) {
             return stock(writer);
         }
+        if (beanClass != null
+                && (link == null || !StaticLinkage.sharesTypes(link, beanClass))) {
+            return stock(writer);
+        }
+        // Stock skips a null value only when the property has no null serializer.
         ValueSerializer<Object> nullSer = bpw.getNullSerializer();
-        if ((beanClass != null && link == null) || (!raw.isPrimitive() && (nullSer == null
-                || nullSer.getClass() != NullSerializer.class))) {
+        boolean skipNull = bpw.willSuppressNulls() && nullSer == null && !raw.isPrimitive();
+        if (!raw.isPrimitive() && !skipNull && (nullSer == null
+                || nullSer.getClass() != NullSerializer.class)) {
             return stock(writer);
         }
         ValueSerializer<Object> valueSer = bpw.getSerializer();
@@ -274,19 +281,21 @@ final class BBWriterFactory
         if (!raw.isPrimitive() && ((beanClass == null) ? valueSer instanceof GeneratedWriterBase
                 : valueSer instanceof BeanSerializerBase)) {
             return new GenWProp(WKind.CHILD, writer, bpw.getSerializedName(),
-                    (BeanSerializerBase) valueSer, handle, link);
+                    valueSer, handle, link, skipNull);
         }
         WKind kind = scalarKind(raw);
         if (kind == null || valueSer == null
-                || valueSer.getClass() != STOCK_SCALAR_SERS.get(kind)) {
-            return stock(writer);
+                || valueSer.getClass() != STOCK_SCALAR_SERS.get(kind) || skipNull) {
+            return raw.isPrimitive() ? stock(writer)
+                    : new GenWProp(WKind.VALUE, writer, bpw.getSerializedName(), valueSer,
+                            handle, link, skipNull);
         }
-        return new GenWProp(kind, writer, bpw.getSerializedName(), null, handle, link);
+        return new GenWProp(kind, writer, bpw.getSerializedName(), null, handle, link, false);
     }
 
     private static GenWProp stock(PropertyWriter writer) {
         CodegenDebug.log(() -> "writer prop stock: " + writer.getName());
-        return new GenWProp(WKind.STOCK, writer, null, null, null, null);
+        return new GenWProp(WKind.STOCK, writer, null, null, null, null, false);
     }
 
     private static WKind scalarKind(Class<?> raw) {
@@ -298,6 +307,9 @@ final class BBWriterFactory
         }
         if (raw == long.class) {
             return WKind.LONG;
+        }
+        if (raw == double.class) {
+            return WKind.DOUBLE;
         }
         if (raw == boolean.class) {
             return WKind.BOOLEAN;

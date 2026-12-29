@@ -88,6 +88,7 @@ final class BeanReaderGenerator
     private static final MethodTypeDesc MTD_GET_STRING = MethodTypeDesc.of(ConstantDescs.CD_String);
     private static final MethodTypeDesc MTD_GET_INT = MethodTypeDesc.of(ConstantDescs.CD_int);
     private static final MethodTypeDesc MTD_GET_LONG = MethodTypeDesc.of(ConstantDescs.CD_long);
+    private static final MethodTypeDesc MTD_GET_DOUBLE = MethodTypeDesc.of(ConstantDescs.CD_double);
     private static final MethodTypeDesc MTD_GET_BOOLEAN = MethodTypeDesc.of(ConstantDescs.CD_boolean);
     private static final MethodTypeDesc MTD_ASSIGN_CURRENT =
             MethodTypeDesc.of(ConstantDescs.CD_void, CD_OBJECT);
@@ -267,17 +268,11 @@ final class BeanReaderGenerator
         }
     }
 
-    // A record whose methods are too large with the absent-value fill (see
-    // buildRecordDeserialize) gets a codec without it: a missing component
-    // then takes the stock creator.
+    // Null when a method is over the size limit. Without the absent-value fill
+    // (see buildRecordDeserialize), a missing component takes the stock creator.
     static byte[] emit(ReaderCodegen.Plan plan) {
-        return emitIn(plan.className(), plan.staticForm(), () -> {
-            byte[] bytes = withinSizeLimit(build(plan, true));
-            if (bytes == null && plan.mode() == Mode.RECORD) {
-                bytes = withinSizeLimit(build(plan, false));
-            }
-            return bytes;
-        });
+        return emitIn(plan.className(), plan.staticForm(),
+                () -> withinSizeLimit(build(plan, plan.fillAbsent())));
     }
 
     // The generated class, or null when one of its methods is too large for
@@ -585,8 +580,12 @@ final class BeanReaderGenerator
                 case BOOLEAN -> emitScalar(cob, beanSlot, parser, ctxt, "getBooleanValue",
                         MTD_GET_BOOLEAN, ConstantDescs.CD_boolean, stockName, builderMode,
                         store, null);
-                case CHILD -> emitChildArm(cob, beanSlot, parser, ctxt, valueSlot,
-                        plan.childName()[i], stockName, builderMode, store);
+                // An integer token goes to the stock deserializer, for its coercions.
+                case DOUBLE -> emitScalar(cob, beanSlot, parser, ctxt, "getDoubleValue",
+                        MTD_GET_DOUBLE, ConstantDescs.CD_double, stockName, builderMode,
+                        store, "VALUE_NUMBER_FLOAT");
+                case CHILD, VALUE -> emitChildArm(cob, beanSlot, parser, ctxt, valueSlot,
+                        plan.childName()[i], stockName, builderMode, store, prop.kind());
                 case STOCK ->
                     // The fused match left the value token current; the stock
                     // property consumes it.
@@ -802,22 +801,21 @@ final class BeanReaderGenerator
         cob.labelBinding(done);
     }
 
-    // A child bean on START_OBJECT goes to the linked child codec, anything
-    // else to the stock property. The child value passes through valueSlot so
+    // A child bean on START_OBJECT goes to the linked child codec, and any
+    // token but a null to a VALUE's deserializer, anything else to the stock
+    // property. The child value passes through valueSlot so
     // that a failing store can name its class, as stock does. A null from the
     // child codec (a null build result, or a problem handler's) gets what
     // stock deserializeAndSet gives it ([databind#2023]): skipped for a
     // skipping null provider, otherwise replaced by the provider's value.
     private static void emitChildArm(CodeBuilder cob, int receiverSlot, int parser, int ctxt,
             int valueSlot, String childName, String stockName, boolean builderMode,
-            Store store) {
+            Store store, Kind kind) {
         Label childStock = cob.newLabel();
         Label childDone = cob.newLabel();
         Label haveValue = cob.newLabel();
         // The fused match left the value token current.
-        cob.aload(parser).invokevirtual(CD_JSON_PARSER, "currentToken", MTD_NEXT_TOKEN);
-        cob.getstatic(CD_JSON_TOKEN, "START_OBJECT", CD_JSON_TOKEN);
-        cob.if_acmpne(childStock);
+        emitChildTokenCheck(cob, parser, kind, childStock);
         emitChildCall(cob, parser, ctxt, childName);
         cob.astore(valueSlot);
         cob.aload(valueSlot).ifnonnull(haveValue);
@@ -837,6 +835,17 @@ final class BeanReaderGenerator
         cob.labelBinding(childStock);
         emitStockSet(cob, parser, ctxt, receiverSlot, stockName, builderMode);
         cob.labelBinding(childDone);
+    }
+
+    private static void emitChildTokenCheck(CodeBuilder cob, int parser, Kind kind, Label stock) {
+        cob.aload(parser).invokevirtual(CD_JSON_PARSER, "currentToken", MTD_NEXT_TOKEN);
+        if (kind == Kind.VALUE) {
+            cob.getstatic(CD_JSON_TOKEN, "VALUE_NULL", CD_JSON_TOKEN);
+            cob.if_acmpeq(stock);
+        } else {
+            cob.getstatic(CD_JSON_TOKEN, "START_OBJECT", CD_JSON_TOKEN);
+            cob.if_acmpne(stock);
+        }
     }
 
     private static void emitNullProvider(CodeBuilder cob, String stockName) {
@@ -992,7 +1001,7 @@ final class BeanReaderGenerator
             Label fwdStart = null;
             Label fwdEnd = null;
             Label fwdHandler = null;
-            if (prop.kind() == Kind.STOCK
+            if (prop.kind() == Kind.STOCK || prop.kind() == Kind.VALUE
                     || (prop.kind() == Kind.CHILD && plan.staticForm() != null)) {
                 fwdStart = cob.newLabel();
                 fwdEnd = cob.newLabel();
@@ -1012,15 +1021,15 @@ final class BeanReaderGenerator
                         "getLongValue", MTD_GET_LONG, stockName, "VALUE_NUMBER_INT");
                 case BOOLEAN -> emitRecordScalar(cob, parser, ctxt, local,
                         "getBooleanValue", MTD_GET_BOOLEAN, stockName, null);
-                case CHILD -> {
+                case DOUBLE -> emitRecordScalar(cob, parser, ctxt, local,
+                        "getDoubleValue", MTD_GET_DOUBLE, stockName, "VALUE_NUMBER_FLOAT");
+                case CHILD, VALUE -> {
                     Label childStock = cob.newLabel();
                     Label childDone = cob.newLabel();
                     if (fwdStart != null) {
                         cob.labelBinding(fwdStart);
                     }
-                    cob.aload(parser).invokevirtual(CD_JSON_PARSER, "currentToken", MTD_NEXT_TOKEN);
-                    cob.getstatic(CD_JSON_TOKEN, "START_OBJECT", CD_JSON_TOKEN);
-                    cob.if_acmpne(childStock);
+                    emitChildTokenCheck(cob, parser, prop.kind(), childStock);
                     emitChildCall(cob, parser, ctxt, plan.childName()[i]);
                     cob.astore(componentSlot[i]);
                     // A null child value: the null provider's value, as stock

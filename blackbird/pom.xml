@@ -227,9 +227,6 @@ that generates a deserializer and a serializer class per bean with the JDK Class
                 <!-- a hidden bean class cannot be named by an ordinary class, so STATIC
                      gives it no codec; both tests assert a generated reader -->
                 !HiddenBeanClassTest,
-                <!-- asserts the run-time-defined codegen.WriteHelpers; STATIC writers call
-                     the shipped internal.WriteHelpers -->
-                !SharedWriteHelpersTest#writersCallOneSharedHelperClass,
                 <!-- reads HIDDEN dump file names (<bean>-reader.class); STATIC dumps are
                      named <codec class name>.class -->
                 !ArrayShapeNoCodecTest#arrayShapeGeneratesNoCodec,

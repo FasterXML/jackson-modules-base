@@ -1,5 +1,6 @@
 package tools.jackson.module.blackbird.codegen;
 
+import java.io.InputStream;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
@@ -14,12 +15,13 @@ import org.junit.jupiter.api.Test;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.module.blackbird.BlackbirdTestBase;
+import tools.jackson.module.blackbird.internal.WriteHelpers;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * All generated writers call one class of write helpers, padded past the
- * HotSpot inline limits (see {@code BeanWriterGenerator.INLINE_PAD}).
+ * All generated writers call one class of write helpers, larger than the
+ * HotSpot inline limits (see {@link WriteHelpers}).
  */
 public class SharedWriteHelpersTest extends BlackbirdTestBase
 {
@@ -27,13 +29,15 @@ public class SharedWriteHelpersTest extends BlackbirdTestBase
     // limit, C1MaxInlineSize, is 35 bytes.
     private static final int FREQ_INLINE_SIZE = 325;
 
-    private static final List<String> HELPERS = List.of("$bool", "$int", "$long", "$name", "$str");
+    private static final List<String> HELPERS = List.of("$bool", "$double", "$int", "$long", "$name",
+            "$str");
 
     public static class Point {
         public String name = "p";
         public int x = 1;
         public long y = 2L;
         public boolean on = true;
+        public double z = 0.5;
         public Point next;
     }
 
@@ -53,12 +57,7 @@ public class SharedWriteHelpersTest extends BlackbirdTestBase
         assertEquals(List.of(), helperMethods(pointWriter));
         assertEquals(List.of(), helperMethods(tagWriter));
 
-        Class<?> helpers = Class.forName(WriterCodegen.HELPERS_CLASS, false,
-                pointWriter.getClassLoader());
-        assertFalse(helpers.isHidden());
-        assertSame(pointWriter.getModule(), helpers.getModule());
-        assertEquals(pointWriter.getPackageName(), helpers.getPackageName());
-        assertEquals(HELPERS, helperMethods(helpers));
+        assertEquals(HELPERS, helperMethods(WriteHelpers.class));
     }
 
     @Test
@@ -69,10 +68,16 @@ public class SharedWriteHelpersTest extends BlackbirdTestBase
     }
 
     @Test
-    public void helpersExceedTheInlineLimits() {
-        ClassModel model = ClassFile.of().parse(ClassFileEmitters.emitWriteHelpers());
+    public void helpersExceedTheInlineLimits() throws Exception {
+        ClassModel model;
+        try (InputStream in = WriteHelpers.class.getResourceAsStream("WriteHelpers.class")) {
+            model = ClassFile.of().parse(in.readAllBytes());
+        }
         Map<String, Integer> codeLengths = new TreeMap<>();
         for (MethodModel m : model.methods()) {
+            if (!m.methodName().stringValue().startsWith("$")) {
+                continue;
+            }
             codeLengths.put(m.methodName().stringValue(),
                     m.findAttribute(Attributes.code()).orElseThrow().codeLength());
         }

@@ -67,14 +67,14 @@ public class StaticCodecNameTest
     public void newEmitterInputFailsHere() {
         assertComponents(ReaderCodegen.Plan.class, "className", "props", "stockName", "childName",
                 "handleName", "mode", "injectables", "views", "matchArms", "localNames",
-                "inputNames", "staticForm");
+                "inputNames", "staticForm", "fillAbsent");
         assertComponents(ReaderCodegen.GenProp.class, "name", "kind", "stock", "type", "child",
                 "handle", "link", "required");
         assertComponents(WriterCodegen.Plan.class, "className", "props", "stockName", "nameName",
                 "childName", "selfName", "handleName", "views", "includeByDefault",
                 "nativePolyWrites", "staticForm");
         assertComponents(WriterCodegen.GenWProp.class, "kind", "stock", "name", "child", "handle",
-                "link");
+                "link", "skipNull");
         assertComponents(StaticLinkage.Form.class, "fieldNames", "fieldTypes", "links", "viewed");
         assertComponents(StaticLinkage.Link.class, "op", "owner", "ownerInterface", "name",
                 "methodType", "fieldType", "member");

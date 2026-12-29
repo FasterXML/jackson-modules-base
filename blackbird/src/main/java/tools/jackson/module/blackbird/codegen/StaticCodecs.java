@@ -26,6 +26,7 @@ import tools.jackson.module.blackbird.internal.CodecArguments;
 import tools.jackson.module.blackbird.internal.GeneratedBuilderBase;
 import tools.jackson.module.blackbird.internal.GeneratedReaderBase;
 import tools.jackson.module.blackbird.internal.GeneratedWriterBase;
+import tools.jackson.module.blackbird.internal.ValueWriter;
 import tools.jackson.module.blackbird.internal.WriteHelpers;
 
 /**
@@ -119,6 +120,7 @@ public interface StaticCodecs
             tools.jackson.databind.DeserializationFeature.class,
             tools.jackson.databind.SerializationContext.class,
             tools.jackson.databind.ValueDeserializer.class,
+            tools.jackson.databind.ValueSerializer.class,
             tools.jackson.databind.deser.NullValueProvider.class,
             tools.jackson.databind.deser.SettableBeanProperty.class,
             tools.jackson.databind.deser.UnresolvedForwardReference.class,
@@ -132,7 +134,8 @@ public interface StaticCodecs
             tools.jackson.databind.ser.PropertyWriter.class,
             tools.jackson.databind.ser.bean.BeanSerializerBase.class,
             CodecArguments.class, ClassDataBootstrap.class, GeneratedBuilderBase.class,
-            GeneratedReaderBase.class, GeneratedWriterBase.class, WriteHelpers.class);
+            GeneratedReaderBase.class, GeneratedWriterBase.class, ValueWriter.class,
+            WriteHelpers.class);
 
     /**
      * A codec as Blackbird plans it: the key covers everything the class

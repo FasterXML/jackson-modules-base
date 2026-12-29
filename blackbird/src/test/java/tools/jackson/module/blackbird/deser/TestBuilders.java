@@ -803,16 +803,12 @@ public class TestBuilders extends BlackbirdTestBase
         assertEquals(expected.foo, actual.foo);
     }
 
-    // Only the `List` property, which generated readers leave to its stock
-    // `MethodProperty`, goes through reflection; the scalar ones are generated
-    private static final int STOCK_PROPERTIES = 1;
-
     @Test
     public void testMutableBuilderSkipsReflection() throws Exception
     {
         Values v = MAPPER.readValue(VALUES_JSON, MutableBuilt.class);
         _verifyValues(v);
-        assertEquals(STOCK_PROPERTIES, v.reflectiveCalls);
+        assertEquals(0, v.reflectiveCalls);
     }
 
     @Test
@@ -820,7 +816,7 @@ public class TestBuilders extends BlackbirdTestBase
     {
         Values v = MAPPER.readValue(VALUES_JSON, CopyingBuilt.class);
         _verifyValues(v);
-        assertEquals(STOCK_PROPERTIES, v.reflectiveCalls);
+        assertEquals(0, v.reflectiveCalls);
     }
 
     // Sanity check that the reflection probe works at all
@@ -870,7 +866,7 @@ public class TestBuilders extends BlackbirdTestBase
     {
         Values v = MAPPER.readValue(VALUES_JSON, VoidSetterBuilt.class);
         _verifyValues(v);
-        assertEquals(STOCK_PROPERTIES, v.reflectiveCalls);
+        assertEquals(0, v.reflectiveCalls);
         // as reflection would, with Jackson's own access rules
         assertEquals(5, newVanillaJSONMapper().readValue(VALUES_JSON, VoidSetterBuilt.class).reflectiveCalls);
     }

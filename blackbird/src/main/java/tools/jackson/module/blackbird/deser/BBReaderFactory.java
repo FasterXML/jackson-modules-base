@@ -71,6 +71,7 @@ final class BBReaderFactory
             Kind.STRING, StringDeserializer.class,
             Kind.INT, NumberDeserializers.IntegerDeserializer.class,
             Kind.LONG, NumberDeserializers.LongDeserializer.class,
+            Kind.DOUBLE, NumberDeserializers.DoubleDeserializer.class,
             Kind.BOOLEAN, NumberDeserializers.BooleanDeserializer.class);
 
     private BBReaderFactory() {}
@@ -438,7 +439,9 @@ final class BBReaderFactory
                         || valueDeser.getClass() != STOCK_SCALAR_DESERS.get(kind)
                         || (staticCodecs.linksStatically() && !deserializerFits(valueDeser,
                                 prop.getType().getRawClass()))) {
-                    kind = Kind.STOCK;
+                    kind = callsDeserializer(valueDeser, prop.getType().getRawClass())
+                            && !compType.isPrimitive() ? Kind.VALUE : Kind.STOCK;
+                    child = (kind == Kind.VALUE) ? valueDeser : null;
                 }
             }
             props.add(new GenProp(prop.getName(), kind, prop, compType, child, null, null,
@@ -553,7 +556,8 @@ final class BBReaderFactory
         Field field = (setter == null && builderClass == null) ? fieldOf(prop, raw) : null;
         Link link = (setter != null) ? StaticLinkage.setter(setter, beanClass)
                 : (field != null) ? StaticLinkage.fieldPut(field, beanClass) : null;
-        if (link == null || (builderClass != null && setter.getReturnType() != void.class
+        if (link == null || !StaticLinkage.sharesTypes(link, beanClass)
+                || (builderClass != null && setter.getReturnType() != void.class
                 && setter.getReturnType() != builderClass)) {
             return stock(prop);
         }
@@ -579,7 +583,8 @@ final class BBReaderFactory
         if (kind == null || valueDeser == null
                 || valueDeser.getClass() != STOCK_SCALAR_DESERS.get(kind)
                 || (link != null && !deserializerFits(valueDeser, raw))) {
-            return stock(prop);
+            return !callsDeserializer(valueDeser, raw) ? stock(prop)
+                    : new GenProp(prop.getName(), Kind.VALUE, prop, raw, valueDeser, handle, link);
         }
         return new GenProp(prop.getName(), kind, prop, raw, null, handle, link);
     }
@@ -644,6 +649,13 @@ final class BBReaderFactory
         return deser.handledType() == raw;
     }
 
+    // Whether a VALUE arm can take the place of the stock property. Not for a
+    // String: a deserializer other than the stock one may return another type,
+    // which the setter call of stock reports in its own words.
+    private static boolean callsDeserializer(ValueDeserializer<?> deser, Class<?> raw) {
+        return deser != null && !raw.isPrimitive() && raw != String.class;
+    }
+
     private static Kind scalarKind(Class<?> raw) {
         if (raw == String.class) {
             return Kind.STRING;
@@ -653,6 +665,9 @@ final class BBReaderFactory
         }
         if (raw == long.class) {
             return Kind.LONG;
+        }
+        if (raw == double.class) {
+            return Kind.DOUBLE;
         }
         if (raw == boolean.class) {
             return Kind.BOOLEAN;

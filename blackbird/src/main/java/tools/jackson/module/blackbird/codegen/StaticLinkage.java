@@ -12,6 +12,7 @@ import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -149,6 +150,25 @@ public final class StaticLinkage
         }
         return new Link(Link.Op.NEW, describe(owner), false, "<init>",
                 methodType(void.class, ctor), null, ctor);
+    }
+
+    /**
+     * Whether code in {@code owner}'s class loader resolves every class of the
+     * member as the member does. True only when each is of the platform or of
+     * that loader: to ask the loader about a class of another one could load a
+     * second copy of it, which the stock property never does.
+     */
+    public static boolean sharesTypes(Link link, Class<?> owner) {
+        List<Class<?>> linked = new ArrayList<>();
+        StaticCodecs.addLinked(linked, link.member());
+        for (Class<?> c : linked) {
+            ClassLoader loader = c.getClassLoader();
+            if (loader != null && loader != owner.getClassLoader()
+                    && loader != ClassLoader.getPlatformClassLoader()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // Whether a class in another package and class loader can name it in an
