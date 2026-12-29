@@ -89,6 +89,18 @@ that generates a deserializer and a serializer class per bean with the JDK Class
               </sources>
             </configuration>
           </execution>
+          <execution>
+            <id>add-shared-test-sources</id>
+            <phase>generate-test-sources</phase>
+            <goals>
+              <goal>add-test-source</goal>
+            </goals>
+            <configuration>
+              <sources>
+                <source>${project.basedir}/src/test/shared</source>
+              </sources>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
       <plugin>

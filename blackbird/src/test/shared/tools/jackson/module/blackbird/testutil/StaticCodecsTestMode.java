@@ -36,7 +36,7 @@ import tools.jackson.module.blackbird.ser.BBSerializerModifier;
  * {@code Serializable} (resolving to the shared instance) so that the suites'
  * JDK-serialization tests can run in this mode.
  *<p>
- * blackbird-tests has a copy (separate test tree).
+ * The blackbird and blackbird-tests modules both compile this source.
  */
 public final class StaticCodecsTestMode implements StaticCodecs, java.io.Serializable
 {
@@ -57,6 +57,10 @@ public final class StaticCodecsTestMode implements StaticCodecs, java.io.Seriali
     };
 
     private StaticCodecsTestMode() { }
+
+    public static boolean enabled() {
+        return ENABLED;
+    }
 
     // A mapper serialized in this mode comes back with the one shared provider.
     private Object readResolve() {

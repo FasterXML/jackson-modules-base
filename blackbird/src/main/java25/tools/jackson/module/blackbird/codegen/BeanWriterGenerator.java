@@ -212,7 +212,7 @@ final class BeanWriterGenerator
         cob.localVariable(gen, "g", CD_JSON_GENERATOR, scopeStart, scopeEnd);
         cob.localVariable(ctxt, "ctxt", CD_SER_CONTEXT, scopeStart, scopeEnd);
         // Slot entries must stay within max_locals, so name the child slot
-        // only when some CHILD arm actually stores it.
+        // only when some arm stores it.
         if (props.stream().anyMatch(pr -> pr.callsSerializer())) {
             cob.localVariable(refSlot, "child", ConstantDescs.CD_Object, scopeStart, scopeEnd);
         }

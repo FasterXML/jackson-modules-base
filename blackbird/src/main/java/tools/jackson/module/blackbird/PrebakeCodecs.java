@@ -14,6 +14,8 @@ import java.lang.annotation.Target;
  * runs {@link PrebakedCodecGenerator#main}.
  *<p>
  * The class runs inside the build: it must not need the running application.
+ *<p>
+ * Experimental: can change in a minor release.
  *
  * @since 3.4
  */

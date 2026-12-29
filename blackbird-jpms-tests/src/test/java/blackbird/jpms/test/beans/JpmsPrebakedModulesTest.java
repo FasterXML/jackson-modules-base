@@ -135,6 +135,50 @@ public class JpmsPrebakedModulesTest
         assertTrue(lookups.stream().noneMatch(Lookup::found), lookups.toString());
     }
 
+    // The command writes no codec, and so no package, of another module.
+    @Test
+    public void commandWritesTheCodecsOfOneModule(@TempDir Path dir) throws Exception {
+        String[] names = { "app.customers", "app.orders" };
+        String[] fields = { "public int n = 1;", "public app.customers.beans.Item customer"
+                + " = new app.customers.beans.Item();" };
+        for (int i = 0; i < names.length; i++) {
+            String name = names[i];
+            compile(dir.resolve(name), source("module-info.java", "module " + name
+                    + " { requires tools.jackson.databind;" + BLACKBIRD
+                    + ((i == 0) ? "" : " requires app.customers;") + " exports " + name + ".beans;"
+                    + " opens " + name + ".beans to tools.jackson.databind;"
+                    + " opens " + name + ".boot to tools.jackson.module.blackbird; }"),
+                    source(name + "/beans/Item.java", "package " + name + ".beans;"
+                            + " public class Item { " + fields[i] + " }"),
+                    source(name + "/boot/Mapper.java", "package " + name + ".boot;"
+                            + " @tools.jackson.module.blackbird.PrebakeCodecs(value = "
+                            + name + ".beans.Item.class, strict = true)"
+                            + " class Mapper implements java.util.function.Supplier<"
+                            + "tools.jackson.databind.ObjectMapper> {"
+                            + " public tools.jackson.databind.ObjectMapper get() {"
+                            + " return new tools.jackson.databind.json.JsonMapper(); } }"));
+        }
+        Thread thread = Thread.currentThread();
+        ClassLoader context = thread.getContextClassLoader();
+        thread.setContextClassLoader(layer(dir, names).findLoader("app.orders"));
+        try {
+            for (String name : names) {
+                PrebakedCodecGenerator.main(new String[] { dir.resolve(name).toString(),
+                        name + ".boot.Mapper" });
+            }
+        } finally {
+            thread.setContextClassLoader(context);
+        }
+        Class<?> order = item(layer(dir, names), "app.orders");
+        PrebakedBlackbirdModule blackbird = BlackbirdModule.withPrebakedCodecs();
+        ObjectMapper mapper = JsonMapper.builder().addModule(blackbird).build();
+        String json = "{\"customer\":{\"n\":1}}";
+        assertEquals(json, mapper.writeValueAsString(mapper.readValue(json, order)));
+        List<Lookup> lookups = blackbird.prebakedCodecs().lookups();
+        assertEquals(4, lookups.size(), lookups.toString());
+        assertTrue(lookups.stream().allMatch(Lookup::found), lookups.toString());
+    }
+
     // app.leaf inherits members from a class of app.base, which it does not
     // read: reflection can call them, but an instruction in app.leaf cannot.
     @Test
@@ -182,6 +226,9 @@ public class JpmsPrebakedModulesTest
                             + BLACKBIRD + " exports app.leaf.beans" + to + "; }"),
                     source("app/leaf/beans/Item.java", "package app.leaf.beans;"
                             + " public class Item { public int n; private String s;"
+                            + " private java.util.List<String> l = java.util.List.of(\"a\");"
+                            + " public java.util.List<String> getL() { return l; }"
+                            + " public void setL(java.util.List<String> l) { this.l = l; }"
                             + " public String getS() { return s; }"
                             + " public void setS(String s) { this.s = s; } }"));
             ObjectMapper plain = JsonMapper.builder()
@@ -190,15 +237,18 @@ public class JpmsPrebakedModulesTest
                     List.of(item(layer(modules, "app.leaf"), "app.leaf")))
                     .writeTo(modules.resolve("app.leaf"));
             Class<?> item = item(layer(modules, "app.leaf"), "app.leaf");
-            ObjectMapper bb = plain.rebuild().addModule(BlackbirdModule.withPrebakedCodecs())
-                    .build();
             Object value = JsonMapper.builder().build().readValue("{}", item);
-            for (String json : new String[] { "{}", "{\"n\":3}", "{\"s\":\"x\"}" }) {
-                assertEquals(outcome(() -> plain.readValue(json, item).getClass()),
-                        outcome(() -> bb.readValue(json, item).getClass()), to + json);
+            for (BlackbirdModule module : List.of(BlackbirdModule.withPrebakedCodecs(),
+                    new BlackbirdModule())) {
+                ObjectMapper bb = plain.rebuild().addModule(module).build();
+                for (String json : new String[] { "{}", "{\"n\":3}", "{\"s\":\"x\"}",
+                        "{\"l\":[\"b\"]}" }) {
+                    assertEquals(outcome(() -> plain.readValue(json, item).getClass()),
+                            outcome(() -> bb.readValue(json, item).getClass()), to + json);
+                }
+                assertEquals(outcome(() -> plain.writeValueAsString(value)),
+                        outcome(() -> bb.writeValueAsString(value)), to);
             }
-            assertEquals(outcome(() -> plain.writeValueAsString(value)),
-                    outcome(() -> bb.writeValueAsString(value)), to);
         }
     }
 

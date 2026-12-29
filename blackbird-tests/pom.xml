@@ -151,6 +151,24 @@ jar on older JDKs. This module is test-only and is never published.</description
           <skip>true</skip>
         </configuration>
       </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>build-helper-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>add-shared-test-sources</id>
+            <phase>generate-test-sources</phase>
+            <goals>
+              <goal>add-test-source</goal>
+            </goals>
+            <configuration>
+              <sources>
+                <source>${project.basedir}/../blackbird/src/test/shared</source>
+              </sources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <!-- Force surefire to classpath mode: this module has no module-info.java,
            so tests must run on the classpath (unnamed module): Blackbird's
            in-tree tests run as Blackbird's own named module instead. -->

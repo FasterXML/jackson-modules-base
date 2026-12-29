@@ -7,13 +7,13 @@ import java.lang.reflect.Type;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,7 +23,9 @@ import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 import tools.jackson.databind.JavaType;
+import tools.jackson.databind.JacksonModule;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.cfg.MapperBuilder;
 import tools.jackson.databind.ser.PropertyWriter;
 import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.ClassFileEmitters;
@@ -37,6 +39,8 @@ import tools.jackson.module.blackbird.codegen.StaticCodecs;
  * runs it from the Java compiler, and {@link #main} from any build. Each class is also
  * defined and instantiated here, in a loader whose parent is the bean's, and
  * kept only if that works.
+ *<p>
+ * Experimental: can change in a minor release.
  *
  * @since 3.4
  */
@@ -91,63 +95,25 @@ public final class PrebakedCodecGenerator
         }
     }
 
-    /** A type, or one property of a type, that no codec accelerates in one direction. */
-    public static final class Unaccelerated
+    /**
+     * A type, or one property of a type, that no codec accelerates in one
+     * direction.
+     *
+     * @param root the given type whose resolution met it first
+     * @param propertyName the property, or null for the whole type
+     * @param reason why, for people: the text can change in any release
+     * @param isFailure true when a codec was planned and not generated, or when
+     *   the type did not resolve. False when Blackbird does not support the type
+     *   or property, which is usual.
+     */
+    public record Unaccelerated(Type root, String typeName, Direction direction,
+            String propertyName, String reason, boolean isFailure)
     {
-        private final Type _root;
-        private final String _typeName;
-        private final Direction _direction;
-        private final String _propertyName;
-        private final String _reason;
-        private final boolean _failure;
-
-        private Unaccelerated(Type root, Drop drop) {
-            _root = root;
-            _typeName = describe(drop.bean());
-            _direction = drop.direction();
-            _propertyName = drop.property();
-            _failure = drop.failure();
-            _reason = (drop.why() instanceof Throwable) ? "failed: " + describe(drop.why())
-                    : (String) drop.why();
-        }
-
-        /** The given type whose resolution met it first. */
-        public Type root() {
-            return _root;
-        }
-
-        public String typeName() {
-            return _typeName;
-        }
-
-        public Direction direction() {
-            return _direction;
-        }
-
-        /** The property, or null for the whole type. */
-        public String propertyName() {
-            return _propertyName;
-        }
-
-        /** Why, for people: the text can change in any release. */
-        public String reason() {
-            return _reason;
-        }
-
-        /**
-         * True when a codec was planned and not generated, or when the type
-         * did not resolve. False when Blackbird does not support the type or
-         * property, which is usual.
-         */
-        public boolean isFailure() {
-            return _failure;
-        }
-
         @Override
         public String toString() {
-            return ((_propertyName == null) ? "no " + _direction + " codec for " + _typeName
-                    : _direction + " property '" + _propertyName + "' of " + _typeName
-                            + " stays stock") + ": " + _reason;
+            return ((propertyName == null) ? "no " + direction + " codec for " + typeName
+                    : direction + " property '" + propertyName + "' of " + typeName
+                            + " stays stock") + ": " + reason;
         }
     }
 
@@ -179,19 +145,23 @@ public final class PrebakedCodecGenerator
      * @throws IllegalStateException when this runtime cannot emit codecs (before Java 25)
      */
     public static Result generate(ObjectMapper mapper, Collection<? extends Type> types) {
+        return generate(mapper, types, null);
+    }
+
+    // With a named module, only the codecs of its beans: a codec of another
+    // module's bean would put a package of that module into this one.
+    private static Result generate(ObjectMapper mapper, Collection<? extends Type> types,
+            Module only) {
         if (!ClassFileEmitters.available()) {
             throw new IllegalStateException("Prebaked Blackbird codecs need Java 25 or later"
                     + " at build time, and this runtime is Java " + Runtime.version(),
                     ClassFileEmitters.initFailure());
         }
-        Definer definer = new Definer();
-        ObjectMapper copy = mapper.rebuild()
-                .addModule(new PrebakedBlackbirdModule(definer)).build();
+        Definer definer = new Definer(only);
+        ObjectMapper copy = copyWith(new PrebakedBlackbirdModule(definer), mapper);
         Set<JavaType> walked = new HashSet<>();
-        Map<JavaType, Type> tooDeep = new LinkedHashMap<>();
-        Set<Drop> reported = new HashSet<>();
-        List<Unaccelerated> unaccelerated = new ArrayList<>();
         for (Type type : types) {
+            definer.root(type);
             // Each side alone: one that fails costs only its own codecs.
             for (Direction side : Direction.values()) {
                 try {
@@ -209,30 +179,23 @@ public final class PrebakedCodecGenerator
                     definer.drop(side, type, recoverable(e));
                 }
             }
-            definer.tooDeep().forEach(deep -> tooDeep.putIfAbsent(deep, type));
-            for (Drop drop : definer.dropped()) {
-                // By content: a failure met again is another exception. A type
-                // that is not a class by name: its hashCode() can be user code.
-                Unaccelerated u = new Unaccelerated(type, drop);
-                if (reported.add(new Drop(u._direction,
-                        (drop.bean() instanceof Class) ? drop.bean() : u._typeName,
-                        u._propertyName, u._reason, u._failure))) {
-                    unaccelerated.add(u);
-                }
-            }
         }
-        // One that is given too is walked as a root. Not a failure: a generic
-        // type can grow without end.
-        tooDeep.keySet().removeAll(walked);
-        tooDeep.forEach((deep, type) -> unaccelerated.add(new Unaccelerated(type,
-                new Drop(Direction.SERIALIZER, deep, null, "nested deeper than "
-                        + MAX_WALK_DEPTH + " levels: give it as a type to walk it", false))));
-        synchronized (definer) {
-            Set<String> classNames = new TreeSet<>(definer._defined);
-            return new Result(PrebakedFiles.complete(definer._files, classNames, List.of()),
-                    classNames,
-                    unaccelerated);
+        return definer.result(walked);
+    }
+
+    // In the position of the Blackbird module in effect: the modifiers of other
+    // modules then see, and give to Blackbird, what they do at run time.
+    private static ObjectMapper copyWith(PrebakedBlackbirdModule generator, ObjectMapper mapper) {
+        MapperBuilder<?, ?> builder = mapper.rebuild();
+        BlackbirdModule replaced = BlackbirdModule.inEffect(builder);
+        List<JacksonModule> modules = new ArrayList<>();
+        builder.withModules(m -> modules.add((m == replaced) ? generator : m));
+        if (replaced == null) {
+            modules.add(generator);
         }
+        builder.removeAllModules();
+        modules.forEach(builder::addModule);
+        return builder.build();
     }
 
     /**
@@ -287,7 +250,8 @@ public final class PrebakedCodecGenerator
                 if (prebake == null) {
                     throw new IllegalArgumentException("it has no @PrebakeCodecs");
                 }
-                Result result = generate(mapper(cls), List.of(prebake.value()));
+                Result result = generate(mapper(cls), List.of(prebake.value()),
+                        cls.getModule().isNamed() ? cls.getModule() : null);
                 for (Unaccelerated u : result.unaccelerated()) {
                     boolean error = u.isFailure() && prebake.strict();
                     failed |= error;
@@ -323,10 +287,6 @@ public final class PrebakedCodecGenerator
         constructor.setAccessible(true);
         return (ObjectMapper) ((Supplier<?>) constructor.newInstance()).get();
     }
-
-    // bean is a type or a text, why a reason or a failure.
-    private record Drop(Direction direction, Object bean, String property, Object why,
-            boolean failure) {}
 
     // The failure, unless it is the JVM's own error other than a stack
     // overflow, which propagates.
@@ -402,7 +362,7 @@ public final class PrebakedCodecGenerator
         } else if (type.isReferenceType()) {
             enqueue(type.getReferencedType(), seen, reached, definer);
         } else if (deeperThan(type, MAX_WALK_DEPTH)) {
-            definer._tooDeep.add(type);
+            definer.tooDeep(type);
         } else {
             reached.add(type);
         }
@@ -434,16 +394,33 @@ public final class PrebakedCodecGenerator
     // same whether the value's was planned first or not.
     private static final class Definer implements StaticCodecs
     {
+        private final Module _only;
         final Set<String> _defined = new HashSet<>();
         final Map<String, byte[]> _files = new TreeMap<>();
-        // What stays stock, since the last dropped().
-        private final List<Drop> _dropped = new ArrayList<>();
-        // The types that the current walk does not enter, for their depth.
-        private final Set<JavaType> _tooDeep = new LinkedHashSet<>();
+        // The given type that resolves now.
+        private Type _root;
+        private final List<Unaccelerated> _unaccelerated = new ArrayList<>();
+        private final Set<List<Object>> _reported = new HashSet<>();
+        // The types that a walk did not enter for their depth, with the root of the first.
+        private final Map<JavaType, Type> _tooDeep = new LinkedHashMap<>();
+
+        Definer(Module only) {
+            _only = only;
+        }
+
+        synchronized void root(Type root) {
+            _root = root;
+        }
 
         @Override
         public synchronized Object codec(Plan plan) throws ReflectiveOperationException {
             if (_defined.contains(plan.className())) {
+                return null;
+            }
+            Module module = plan.beanClass().getModule();
+            if (_only != null && module != _only) {
+                gated(plan.beanClass(), plan.direction(), "it is in " + module
+                        + ": generate its codecs with a class of that module");
                 return null;
             }
             ClassFileEmitters.StaticClass emitted;
@@ -480,29 +457,46 @@ public final class PrebakedCodecGenerator
 
         @Override
         public synchronized void gated(Class<?> beanClass, Direction direction, String reason) {
-            _dropped.add(new Drop(direction, beanClass, null, reason, false));
+            report(_root, direction, beanClass, null, reason, false);
         }
 
         @Override
         public synchronized void stockProperty(Class<?> beanClass, Direction direction,
                 String property, String reason) {
-            _dropped.add(new Drop(direction, beanClass, property, reason, false));
+            report(_root, direction, beanClass, property, reason, false);
         }
 
-        List<JavaType> tooDeep() {
-            List<JavaType> types = List.copyOf(_tooDeep);
-            _tooDeep.clear();
-            return types;
+        synchronized void tooDeep(JavaType type) {
+            _tooDeep.putIfAbsent(type, _root);
         }
 
+        // bean is a type or a text, why a reason or a failure.
         synchronized void drop(Direction direction, Object bean, Object why) {
-            _dropped.add(new Drop(direction, bean, null, why, true));
+            report(_root, direction, bean, null,
+                    (why instanceof Throwable) ? "failed: " + describe(why) : (String) why, true);
         }
 
-        synchronized List<Drop> dropped() {
-            List<Drop> list = List.copyOf(_dropped);
-            _dropped.clear();
-            return list;
+        private void report(Type root, Direction direction, Object bean, String property,
+                String reason, boolean failure) {
+            String typeName = describe(bean);
+            // A type that is not a class counts by name: its hashCode() can be user code.
+            if (_reported.add(Arrays.asList(direction, (bean instanceof Class) ? bean : typeName,
+                    property, reason, failure))) {
+                _unaccelerated.add(new Unaccelerated(root, typeName, direction, property, reason,
+                        failure));
+            }
+        }
+
+        synchronized Result result(Set<JavaType> walked) {
+            // One that is given too was walked as a root. Not a failure: a
+            // generic type can grow without end.
+            _tooDeep.keySet().removeAll(walked);
+            _tooDeep.forEach((type, root) -> report(root, Direction.SERIALIZER, type, null,
+                    "nested deeper than " + MAX_WALK_DEPTH
+                            + " levels: give it as a type to walk it", false));
+            Set<String> classNames = new TreeSet<>(_defined);
+            return new Result(PrebakedFiles.complete(_files, classNames, List.of()), classNames,
+                    _unaccelerated);
         }
     }
 

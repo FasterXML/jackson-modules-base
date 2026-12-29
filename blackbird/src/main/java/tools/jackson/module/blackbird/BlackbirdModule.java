@@ -13,6 +13,7 @@ import tools.jackson.databind.cfg.MapperBuilder;
 import tools.jackson.databind.util.NativeImageUtil;
 
 import tools.jackson.module.blackbird.codegen.ClassFileEmitters;
+import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.deser.BBDeserializerModifier;
 import tools.jackson.module.blackbird.internal.DiscoveredBlackbirdModule;
@@ -79,6 +80,8 @@ public class BlackbirdModule extends JacksonModule
      * bean and cannot make or find its codec: each use of the bean fails. A
      * bean or property that Blackbird does not support stays stock also with
      * this module.
+     *<p>
+     * Experimental: can change in a minor release.
      *
      * @since 3.4
      */
@@ -89,6 +92,8 @@ public class BlackbirdModule extends JacksonModule
     /**
      * A module that defines no class at run time, and uses the codecs that
      * {@link PrebakedCodecGenerator} generated at build time.
+     *<p>
+     * Experimental: can change in a minor release.
      *
      * @since 3.4
      */
@@ -175,7 +180,8 @@ public class BlackbirdModule extends JacksonModule
         if (NativeImageUtil.isInNativeImage())
         {
             // An image has one view of the resources, whichever loader is asked.
-            if ((_strict || PrebakedFiles.shippedWith(BlackbirdModule.class.getClassLoader()))
+            if ((_strict || CodegenFallbacks.FAIL_ON_ERROR
+                    || PrebakedFiles.shippedWith(BlackbirdModule.class.getClassLoader()))
                     && !_yields(context)) {
                 _checkJava25();
                 StaticCodecs shipped = new PrebakedCodecs().shipped(_strict);
@@ -207,15 +213,26 @@ public class BlackbirdModule extends JacksonModule
         context.addSerializerModifier(new BBSerializerModifier(codecs));
     }
 
-    // Next to a prebaked module, or a strict one if this is not strict
-    // (registered before or after), nothing.
     private boolean _yields(SetupContext context) {
-        boolean[] yields = { false };
-        if (context.getOwner() instanceof MapperBuilder<?, ?> builder) {
-            builder.withModules(m -> yields[0] |= m instanceof PrebakedBlackbirdModule
-                    || (!_strict && m instanceof BlackbirdModule other && other._strict));
-        }
-        return yields[0];
+        BlackbirdModule inEffect = (context.getOwner() instanceof MapperBuilder<?, ?> builder)
+                ? inEffect(builder) : null;
+        return inEffect != null && inEffect._rank() > _rank();
+    }
+
+    // Of several Blackbird modules, whatever their order, one takes effect. Null
+    // without one, also when another module calls setupModule of one.
+    static BlackbirdModule inEffect(MapperBuilder<?, ?> builder) {
+        BlackbirdModule[] first = { null };
+        builder.withModules(m -> {
+            if (m instanceof BlackbirdModule b && (first[0] == null || b._rank() > first[0]._rank())) {
+                first[0] = b;
+            }
+        });
+        return first[0];
+    }
+
+    private int _rank() {
+        return (this instanceof PrebakedBlackbirdModule) ? 2 : _strict ? 1 : 0;
     }
 
     // Module discovery (with the id of new BlackbirdModule()) must not replace a strict one.

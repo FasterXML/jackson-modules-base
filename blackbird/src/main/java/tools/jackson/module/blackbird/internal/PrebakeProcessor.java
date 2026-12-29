@@ -67,14 +67,14 @@ public final class PrebakeProcessor extends AbstractProcessor
                 } else if (_requested.isEmpty() && !listen()) {
                     report("WARNING", "Blackbird generates codecs only from javac. Run "
                             + PACKAGE + "PrebakedCodecGenerator after the compilation.");
-                    return false;
+                    return true;
                 } else {
                     _requested.add(processingEnv.getElementUtils()
                             .getBinaryName((TypeElement) e).toString());
                 }
             }
         }
-        return false;
+        return true;
     }
 
     private boolean listen() {

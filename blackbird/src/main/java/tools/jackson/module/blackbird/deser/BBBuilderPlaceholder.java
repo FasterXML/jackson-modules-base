@@ -11,6 +11,7 @@ import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
 import tools.jackson.databind.jsontype.TypeDeserializer;
 import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
+import tools.jackson.module.blackbird.codegen.ResolveGuard;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 
 /**
@@ -31,9 +32,7 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
     // Set once resolution generated no codec
     private volatile boolean _demoted;
 
-    // Strict mode: why resolution failed. Databind drops this placeholder
-    // then, but a type in a cycle with this one can keep it.
-    private volatile Throwable _failure;
+    private final ResolveGuard _guard;
 
     // A plain BuilderBasedDeserializer with this placeholder's resolved and
     // contextualized state, made on first demoted contextualization
@@ -43,27 +42,12 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
         super(src);
         _declaresViews = declaresViews;
         _staticCodecs = staticCodecs;
+        _guard = new ResolveGuard(staticCodecs, Direction.DESERIALIZER);
     }
 
     @Override
     public void resolve(DeserializationContext ctxt) {
-        if (!_staticCodecs.strict()) {
-            resolveCodec(ctxt);
-            return;
-        }
-        try {
-            resolveCodec(ctxt);
-        } catch (Throwable e) {
-            _failure = e;
-            throw e;
-        }
-    }
-
-    private void checkResolved() {
-        Throwable failure = _failure;
-        if (failure != null) {
-            throw StaticCodecs.StrictModeException.of(handledType(), Direction.DESERIALIZER, failure);
-        }
+        _guard.resolve(() -> resolveCodec(ctxt));
     }
 
     private void resolveCodec(DeserializationContext ctxt) {
@@ -94,7 +78,7 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
     // when that leaves it as it is.
     @Override
     public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
-        checkResolved();
+        _guard.check(handledType());
         ValueDeserializer<?> contextual = super.createContextual(ctxt, property);
         if (contextual != this) {
             return contextual;
@@ -134,20 +118,20 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
         if (codec != null) {
             return codec.deserialize(p, ctxt);
         }
-        checkResolved();
+        _guard.check(handledType());
         return super.deserialize(p, ctxt);
     }
 
     @Override
     public Object deserialize(JsonParser p, DeserializationContext ctxt, Object bean) {
-        checkResolved();
+        _guard.check(handledType());
         return super.deserialize(p, ctxt, bean);
     }
 
     @Override
     public Object deserializeWithType(JsonParser p, DeserializationContext ctxt,
             TypeDeserializer typeDeserializer) {
-        checkResolved();
+        _guard.check(handledType());
         return super.deserializeWithType(p, ctxt, typeDeserializer);
     }
 }
