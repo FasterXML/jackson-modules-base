@@ -5,6 +5,8 @@ module blackbird.jpms.test
 {
     requires tools.jackson.databind;
     requires tools.jackson.module.blackbird;
+    // JpmsPrebakedModulesTest compiles modules
+    requires java.compiler;
 
     exports blackbird.jpms.test.beans;
     // What a modular application must do for stock databind to construct

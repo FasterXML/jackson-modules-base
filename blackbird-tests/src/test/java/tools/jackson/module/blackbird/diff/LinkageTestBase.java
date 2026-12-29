@@ -38,10 +38,8 @@ public abstract class LinkageTestBase extends DifferentialTestBase
         Class<?> c = codec.getClass();
         if (STATIC) {
             assertFalse(c.isHidden(), () -> type.getSimpleName() + ": hidden codec " + c);
-            assertTrue(c.getName().startsWith("tools.jackson.module.blackbird.generated."),
-                    () -> type.getSimpleName() + ": not a STATIC codec class: " + c);
-            assertEquals("blackbird-static-test-codec", c.getClassLoader().getName(),
-                    () -> type.getSimpleName() + ": codec not defined by the test provider: " + c);
+            assertEquals(type.getPackage(), c.getPackage(),
+                    () -> type.getSimpleName() + ": codec in another package: " + c);
         } else {
             assertTrue(c.isHidden(), () -> type.getSimpleName() + ": not a hidden codec " + c);
         }

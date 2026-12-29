@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,6 +14,7 @@ import java.util.Set;
 import java.util.StringJoiner;
 
 import tools.jackson.core.SerializableString;
+import tools.jackson.core.io.SerializedString;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.ser.BeanPropertyWriter;
 import tools.jackson.databind.ser.PropertyWriter;
@@ -179,15 +181,21 @@ public final class WriterCodegen
         List<Class<?>> linked = new ArrayList<>(StaticCodecs.NAMED);
         linked.add(beanClass);
         Set<Integer> viewed = new HashSet<>();
+        Map<String, String> names = new LinkedHashMap<>();
         StringJoiner layout = new StringJoiner(",");
         StringBuilder arms = new StringBuilder();
         for (int i = 0; i < n; i++) {
             GenWProp p = props.get(i);
             layout.add(p.stock().getName() + "=" + p.kind());
-            // Positional names: a renamed property changes data, not bytes.
             stockName[i] = field(fieldNames, fieldTypes, data, "w" + i, PropertyWriter.class,
                     p.stock());
-            if (p.name() != null) {
+            if (p.name() instanceof SerializedString name
+                    && name.getClass() == SerializedString.class) {
+                // A constant of the class, as the JIT compiler folds what it
+                // reads through one: the encoded name and its length.
+                nameName[i] = "n" + i;
+                names.put(nameName[i], name.getValue());
+            } else if (p.name() != null) {
                 nameName[i] = field(fieldNames, fieldTypes, data, "n" + i,
                         SerializableString.class, p.name());
             }
@@ -217,7 +225,8 @@ public final class WriterCodegen
             }
         }
         StaticLinkage.Form form = new StaticLinkage.Form(List.copyOf(fieldNames),
-                List.copyOf(fieldTypes), Map.copyOf(links), Set.copyOf(viewed));
+                List.copyOf(fieldTypes), Map.copyOf(links), Set.copyOf(viewed),
+                Collections.unmodifiableMap(names));
         String key = StaticLinkage.KEY_START
                 + "|codec=writer|linkage=STATIC|bean=" + StaticLinkage.framed(beanClass.getName())
                 + "|views=" + views

@@ -230,28 +230,10 @@ that generates a deserializer and a serializer class per bean with the JDK Class
                 <!-- reads HIDDEN dump file names (<bean>-reader.class); STATIC dumps are
                      named <codec class name>.class -->
                 !ArrayShapeNoCodecTest#arrayShapeGeneratesNoCodec,
-                <!-- private / package-private classes and members, which HIDDEN reaches
-                     through a private lookup and STATIC cannot link (the linkability gate):
-                     private or package-private builders / built classes are gated (build
-                     method access), a package-private record too, or one with a
-                     component of a package-private type (record ctor access), a
-                     private field is a STOCK arm; each test asserts a codec or an
-                     accelerated arm for such a bean -->
+                <!-- private members, which STATIC cannot link: a field stays a STOCK arm, a
+                     builder with a private build method stays stock -->
                 !BBCodecEngagementTest#testPrivateBuilderGenerates,
                 !BBCodecFieldTest#testPrivateFieldAccelerates,
-                !PackagePrivateBeanTest#testPackagePrivateRecord,
-                !BBCodecRecordAbsentTest#testDefaults,
-                !BBCodecRecordAbsentTest#testFeatures,
-                !TestInaccessibleSetterTypes#testInaccessibleParameterTypeOnBuilder,
-                !TestBuilders#testBuilderNullHandlingMatchesVanilla,
-                !TestBuilders#testCopyingBuilderSkipsReflection,
-                !TestBuilders#testMutableBuilderSkipsReflection,
-                !TestBuilders#testNullReturningBuilderForAllTypes,
-                !TestBuilders#testPolymorphicNullMatchesVanilla,
-                !TestBuilders#testThrowingSetterMatchesVanilla,
-                !TestBuilders#testUnusableBuilderInstanceMatchesVanilla,
-                !TestBuilders#testValueOfAnotherTypeMatchesVanilla,
-                !TestBuilders#testVoidSetterBuilder,
                 <!-- its class loader defines the bean anew on every loadClass call, so the
                      codec's loader cannot resolve the bean's name to the same class; a
                      STATIC codec names the bean symbolically and the identity check makes it

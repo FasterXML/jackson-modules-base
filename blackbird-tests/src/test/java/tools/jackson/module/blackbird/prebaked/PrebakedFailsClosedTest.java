@@ -1,7 +1,7 @@
 package tools.jackson.module.blackbird.prebaked;
 
 import java.lang.classfile.ClassFile;
-import java.lang.classfile.ClassModel;
+import java.lang.classfile.MethodModel;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.CodeTransform;
 import java.lang.constant.ClassDesc;
@@ -180,14 +180,14 @@ public class PrebakedFailsClosedTest
     // The codec class with a static initializer that throws.
     private static byte[] failingInit(byte[] codec, Class<? extends Throwable> thrown) {
         ClassFile cf = ClassFile.of();
-        ClassModel model = cf.parse(codec);
-        assertTrue(model.methods().stream().noneMatch(
-                m -> m.methodName().equalsString(ConstantDescs.CLASS_INIT_NAME)));
         ClassDesc ise = ClassDesc.of(thrown.getName());
-        return cf.transformClass(model, ClassTransform.endHandler(cb -> cb.withMethodBody(
+        return cf.transformClass(cf.parse(codec), ClassTransform.dropping(
+                e -> e instanceof MethodModel m
+                        && m.methodName().equalsString(ConstantDescs.CLASS_INIT_NAME))
+                .andThen(ClassTransform.endHandler(cb -> cb.withMethodBody(
                 ConstantDescs.CLASS_INIT_NAME, ConstantDescs.MTD_void, ClassFile.ACC_STATIC,
                 code -> code.new_(ise).dup()
                         .invokespecial(ise, ConstantDescs.INIT_NAME, ConstantDescs.MTD_void)
-                        .athrow())));
+                        .athrow()))));
     }
 }

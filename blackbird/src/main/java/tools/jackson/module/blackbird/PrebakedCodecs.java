@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import tools.jackson.databind.util.NativeImageUtil;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
 
@@ -48,15 +49,22 @@ public final class PrebakedCodecs
         };
     }
 
-    // The shipped codecs, through the loader of the bean's lookupClass. Any
-    // failure but the JVM's own is a miss; those go to the factories'
+    // The shipped codecs, through the bean's class loader. Any failure but the JVM's own is a miss; those go to the factories'
     // tryGenerate, as from a codec generated at run time.
     static StaticCodecs shipped() {
         return plan -> {
             try {
-                ClassLoader loader = lookupClass(plan.beanClass()).getClassLoader();
-                exportInternal(loader);
-                return plan.instantiate(Class.forName(plan.className(), false, loader));
+                Class<?> bean = plan.beanClass();
+                exportInternal(bean.getModule());
+                Class<?> codec = Class.forName(plan.className(), false, bean.getClassLoader());
+                // Package-private access needs the bean's own loader.
+                if (codec.getClassLoader() != bean.getClassLoader()
+                        && !NativeImageUtil.isInNativeImage()) {
+                    CodegenDebug.log(() -> plan.direction() + " prebaked codec "
+                            + plan.className() + " is of another class loader than the bean");
+                    return null;
+                }
+                return plan.instantiate(codec);
             } catch (Throwable e) {
                 if (e instanceof VirtualMachineError vme) {
                     throw vme;
@@ -68,22 +76,13 @@ public final class PrebakedCodecs
         };
     }
 
-    // The class through whose loader withPrebakedCodecs() loads the codecs
-    // of a bean class: that class, or this one for a class of the JDK
-    // (bootstrap or platform loader), beside which no codec can be.
-    static Class<?> lookupClass(Class<?> beanClass) {
-        ClassLoader loader = beanClass.getClassLoader();
-        return (loader == null || loader == ClassLoader.getPlatformClassLoader())
-                ? PrebakedCodecs.class : beanClass;
-    }
-
-    // On the module path, a codec class (in the unnamed module of its loader)
-    // extends the internal package, which Blackbird does not export: exported
-    // to the loader a lookup goes through, before the class loads.
-    static void exportInternal(ClassLoader loader) {
+    // On the module path, a codec class, in the bean's module, extends a class
+    // of the internal package, which Blackbird does not export: exported to
+    // that module, before the class loads.
+    static void exportInternal(Module module) {
         Module blackbird = PrebakedCodecs.class.getModule();
         if (blackbird.isNamed()) {
-            blackbird.addExports("tools.jackson.module.blackbird.internal", loader.getUnnamedModule());
+            blackbird.addExports("tools.jackson.module.blackbird.internal", module);
         }
     }
 

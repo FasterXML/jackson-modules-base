@@ -63,9 +63,6 @@ public class PrebakedEligibilityTest
     @TempDir
     Path dir;
 
-    // The codecs of the JDK classes are looked up through Blackbird's loader,
-    // which does not see dir here: PrebakedLookupLoaderTest finds them next to
-    // Blackbird (codecsNextToTheirClassNamesFound).
     @Test
     public void everyKindGivesPlainOutput() throws Exception {
         Prebake.write(dir, JsonMapper.builder().build(), List.of(Shape.class, Square.class,

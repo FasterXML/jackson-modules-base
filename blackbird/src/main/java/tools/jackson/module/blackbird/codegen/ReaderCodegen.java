@@ -335,7 +335,7 @@ public final class ReaderCodegen
         }
         boolean inputNames = beanProps.hasAliases() || beanProps.isCaseInsensitive();
         StaticLinkage.Form form = new StaticLinkage.Form(List.copyOf(fieldNames),
-                List.copyOf(fieldTypes), Map.copyOf(links), Set.of());
+                List.copyOf(fieldTypes), Map.copyOf(links), Set.of(), Map.of());
         StringBuilder matchKey = new StringBuilder();
         for (int k = 0; k < matchArms.length; k++) {
             matchKey.append(k == 0 ? "" : ",").append(matchArms[k]);

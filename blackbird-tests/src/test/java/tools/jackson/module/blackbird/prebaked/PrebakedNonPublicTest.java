@@ -9,6 +9,9 @@ import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.module.blackbird.BlackbirdModule;
@@ -20,13 +23,29 @@ import static org.junit.jupiter.api.Assertions.*;
 import static tools.jackson.module.blackbird.testutil.Outcomes.attempt;
 
 /**
- * Bean-typed values of a class the codec's package cannot name (setter
- * parameter, field, constructor parameter): plain Jackson's output.
+ * Classes and members that are not public (a bean, a setter parameter, a
+ * field, a constructor and its parameter): a codec, in the bean's package,
+ * links them, and its output is plain Jackson's.
  */
-public class PrebakedInaccessibleTypesTest
+public class PrebakedNonPublicTest
 {
     static class Hidden {
-        public int v;
+        int v;
+
+        @JsonProperty
+        int getV() {
+            return v;
+        }
+
+        @JsonProperty
+        protected void setV(int v) {
+            this.v = v;
+        }
+    }
+
+    @JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY)
+    private static class PrivateField {
+        private int n;
     }
 
     public static class BySetter {
@@ -46,14 +65,15 @@ public class PrebakedInaccessibleTypesTest
         public int n;
     }
 
-    public record ByCtor(Hidden h, int n) { }
+    record ByCtor(Hidden h, int n) { }
 
     @TempDir
     Path dir;
 
     @Test
     public void sameOutputAsPlain() throws Exception {
-        List<Class<?>> types = List.of(BySetter.class, ByField.class, ByCtor.class);
+        List<Class<?>> types = List.of(BySetter.class, ByField.class, ByCtor.class,
+                PrivateField.class);
         StaticCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(), types);
         try (URLClassLoader owner = Prebake.owner(dir)) {
             BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
@@ -61,15 +81,14 @@ public class PrebakedInaccessibleTypesTest
             ObjectMapper bb = JsonMapper.builder().addModule(module).build();
             String json = "{\"h\":{\"v\":3},\"n\":4}";
             for (Class<?> bean : types) {
-                String doc = (bean == BySetter.class) ? "{\"h\":{\"v\":3}}" : json;
+                String doc = (bean == BySetter.class) ? "{\"h\":{\"v\":3}}"
+                        : (bean == PrivateField.class) ? "{\"n\":4}" : json;
                 Class<?> type = Prebake.in(owner, bean);
                 assertEquals(attempt(() -> plain.writeValueAsString(plain.readValue(doc, type))),
                         attempt(() -> bb.writeValueAsString(bb.readValue(doc, type))),
                         type.getSimpleName());
             }
-            // Every codec generated is found: the three writers, the readers of
-            // the POJOs (Hidden values stock) and Hidden's own (every property
-            // stock); ByCtor, whose constructor takes a Hidden, has no reader.
+            // Both codecs of every class are generated, and found.
             Set<String> generated = new TreeSet<>();
             r.classNames().forEach((codec, bean) -> generated.add(bean
                     + (codec.contains(".BBWriter_") ? " SERIALIZER" : " DESERIALIZER")));
@@ -77,10 +96,12 @@ public class PrebakedInaccessibleTypesTest
             module.prebakedCodecs().lookups().stream().filter(Lookup::found)
                     .forEach(l -> found.add(l.beanClassName() + " " + l.direction()));
             assertEquals(generated, found);
-            Set<String> expected = new TreeSet<>(Set.of(BySetter.class.getName() + " DESERIALIZER",
-                    ByField.class.getName() + " DESERIALIZER", Hidden.class.getName() + " SERIALIZER",
+            Set<String> expected = new TreeSet<>(Set.of(Hidden.class.getName() + " SERIALIZER",
                     Hidden.class.getName() + " DESERIALIZER"));
-            types.forEach(bean -> expected.add(bean.getName() + " SERIALIZER"));
+            types.forEach(bean -> {
+                expected.add(bean.getName() + " SERIALIZER");
+                expected.add(bean.getName() + " DESERIALIZER");
+            });
             assertEquals(expected, found);
         }
     }

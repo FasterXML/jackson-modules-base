@@ -129,6 +129,9 @@ final class BBWriterFactory
             return gate("object id or filter id");
         }
         Class<?> beanClass = delegate.handledType();
+        if (staticCodecs.linksStatically() && StaticLinkage.ofPlatform(beanClass)) {
+            return gate("class of the JDK");
+        }
         List<GenWProp> props = new ArrayList<>();
         for (Iterator<PropertyWriter> it = delegate.properties(); it.hasNext(); ) {
             PropertyWriter writer = it.next();

@@ -31,8 +31,8 @@ public class StaticCodecNameTest
     @Test
     public void nameCarriesBeanAndDigest() {
         String name = StaticLinkage.className("BBWriter", My_Bean.class, "key");
-        assertTrue(name.matches("tools\\.jackson\\.module\\.blackbird\\.generated\\.BBWriter_"
-                + "tools_jackson_module_blackbird_codegen_StaticCodecNameTest\\$My__Bean_[0-9a-f]{32}"),
+        assertTrue(name.matches("tools\\.jackson\\.module\\.blackbird\\.codegen\\.BBWriter_"
+                + "StaticCodecNameTest\\$My_Bean_[0-9a-f]{32}"),
                 name);
         assertEquals(name, StaticLinkage.className("BBWriter", My_Bean.class, "key"));
         assertNotEquals(name, StaticLinkage.className("BBWriter", My_Bean.class, "kez"));
@@ -75,7 +75,7 @@ public class StaticCodecNameTest
                 "nativePolyWrites", "staticForm");
         assertComponents(WriterCodegen.GenWProp.class, "kind", "stock", "name", "child", "handle",
                 "link", "skipNull");
-        assertComponents(StaticLinkage.Form.class, "fieldNames", "fieldTypes", "links", "viewed");
+        assertComponents(StaticLinkage.Form.class, "fieldNames", "fieldTypes", "links", "viewed", "names");
         assertComponents(StaticLinkage.Link.class, "op", "owner", "ownerInterface", "name",
                 "methodType", "fieldType", "member");
     }

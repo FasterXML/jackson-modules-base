@@ -7,8 +7,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.Callable;
-import java.util.function.BiFunction;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,10 +21,9 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonPOJOBuilder;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.module.blackbird.BlackbirdModule;
-import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.PrebakedCodecs.Lookup;
 import tools.jackson.module.blackbird.StaticCodecGenerator;
-import tools.jackson.module.blackbird.internal.WriteHelpers;
+import tools.jackson.module.blackbird.internal.ValueWriter;
 import tools.jackson.module.blackbird.testutil.Prebake;
 import tools.jackson.module.blackbird.testutil.Prebake.ChildFirstLoader;
 
@@ -57,21 +58,6 @@ public class PrebakedLoaderTest
         public int n = 1;
     }
 
-    // Kid is only in the getter's descriptor (a child arm).
-    public static class GetterBean {
-        private final Kid kid = new Kid();
-
-        public Kid getKid() {
-            return kid;
-        }
-    }
-
-    // Kid is only in the field's descriptor.
-    public static class FieldBean {
-        public Kid kid = new Kid();
-    }
-
-    // Built is only in the build method's descriptor (of the builder's codec).
     @JsonDeserialize(builder = BuiltBuilder.class)
     public static final class Built {
         public int a;
@@ -109,20 +95,10 @@ public class PrebakedLoaderTest
     @TempDir
     Path dir;
 
-    // beans defines the test classes (so the beans) itself, and takes a class
-    // that neither it nor its parent has (a codec) from codecs; codecs defines
-    // what dir has (the codecs, and the copies written there) itself and asks
-    // beans for the rest. A bean of beans gets its codec from codecs, whose
-    // loader resolves the bean to the same class and a copy to its own.
-    private static ChildFirstLoader beans() {
-        return new ChildFirstLoader("beans", PrebakedLoaderTest.class.getClassLoader(),
-                Prebake.testClasses());
-    }
-
-    private ChildFirstLoader codecs(ChildFirstLoader beans) throws Exception {
-        ChildFirstLoader codecs = new ChildFirstLoader("codecs", beans, dir.toUri().toURL());
-        beans.next(codecs);
-        return codecs;
+    // Defines the test classes (so the beans) and what dir has (the codecs, and
+    // the copies written there) itself.
+    private ChildFirstLoader beans() throws Exception {
+        return Prebake.owner(dir);
     }
 
     private void bake(Class<?> bake) throws Exception {
@@ -138,66 +114,82 @@ public class PrebakedLoaderTest
         }
     }
 
-    // Control: the same loaders with no copy in dir use the codecs.
     @Test
-    public void sameClassesUsed() throws Exception {
+    public void codecsOfTheBeansLoaderUsed() throws Exception {
         bake(Bean.class);
-        try (ChildFirstLoader beans = beans(); ChildFirstLoader codecs = codecs(beans)) {
+        try (ChildFirstLoader beans = beans()) {
+            assertTrue(run(beans).stream().allMatch(Lookup::found));
+        }
+    }
+
+    // The bean's loader takes the codec classes from another loader, whose
+    // package of that name is another package to the JVM.
+    @Test
+    public void codecsOfAnotherLoaderNotUsed() throws Exception {
+        bake(Bean.class);
+        try (ChildFirstLoader beans = new ChildFirstLoader("beans",
+                PrebakedLoaderTest.class.getClassLoader(), Prebake.testClasses());
+                ChildFirstLoader codecs = new ChildFirstLoader("codecs", beans,
+                        dir.toUri().toURL())) {
+            beans.next(codecs);
+            assertTrue(run(beans).stream().noneMatch(Lookup::found));
+        }
+    }
+
+    // A jar whose manifest seals its packages admits no codec class of another
+    // one: the bean stays stock.
+    @Test
+    public void codecsOfASealedPackageNotUsed() throws Exception {
+        bake(Bean.class);
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().put(Attributes.Name.SEALED, "true");
+        Path jar = Files.createTempFile("sealed", ".jar");
+        try {
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+                for (Class<?> c : List.of(Bean.class, Base.class)) {
+                    String file = c.getName().replace('.', '/') + ".class";
+                    out.putNextEntry(new JarEntry(file));
+                    try (InputStream in = c.getClassLoader().getResourceAsStream(file)) {
+                        in.transferTo(out);
+                    }
+                }
+            }
+            try (ChildFirstLoader beans = new ChildFirstLoader("sealed",
+                    PrebakedLoaderTest.class.getClassLoader(), jar.toUri().toURL(),
+                    dir.toUri().toURL())) {
+                assertTrue(run(beans).stream().noneMatch(Lookup::found));
+            }
+        } finally {
+            Files.delete(jar);
+        }
+    }
+
+    // A property inherited from a class of the parent loader: left to stock,
+    // in a codec that is used.
+    @Test
+    public void superclassOfAnotherLoader() throws Exception {
+        copy(Bean.class);
+        try (ChildFirstLoader build = new ChildFirstLoader("build",
+                PrebakedLoaderTest.class.getClassLoader(), dir.toUri().toURL())) {
+            Prebake.write(dir, JsonMapper.builder().build(), List.of(Prebake.in(build, Bean.class)));
+        }
+        try (ChildFirstLoader beans = new ChildFirstLoader("beans",
+                PrebakedLoaderTest.class.getClassLoader(), dir.toUri().toURL())) {
+            assertSame(Base.class, Prebake.in(beans, Bean.class).getSuperclass());
             assertTrue(run(beans).stream().allMatch(Lookup::found));
         }
     }
 
     @Test
-    public void supertypeDefinedAgainNotUsed() throws Exception {
-        bake(Bean.class);
-        copy(Base.class);
-        try (ChildFirstLoader beans = beans(); ChildFirstLoader codecs = codecs(beans)) {
-            assertNotSame(beans.loadClass(Base.class.getName()), codecs.loadClass(Base.class.getName()));
-            assertSame(beans.loadClass(Bean.class.getName()), codecs.loadClass(Bean.class.getName()));
-            assertTrue(run(beans).stream().noneMatch(Lookup::found));
-        }
+    public void internalClassDefinedAgainNotUsed() throws Exception {
+        assertNotUsedWithCopyOf(ValueWriter.class);
     }
 
-    // The codec's loader has its own copy (already loaded) of a class that
-    // only a linked member's descriptor names: the codec is not used, and
-    // nothing fails.
-    @Test
-    public void getterReturnTypeDefinedAgainNotUsed() throws Exception {
-        assertDescriptorTypeCopyNotUsed(GetterBean.class, Kid.class, GetterBean.class,
-                (m, bean) -> () -> m.writeValueAsString(bean.getConstructor().newInstance()),
-                Direction.SERIALIZER);
-    }
-
-    @Test
-    public void fieldTypeDefinedAgainNotUsed() throws Exception {
-        assertDescriptorTypeCopyNotUsed(FieldBean.class, Kid.class, FieldBean.class,
-                (m, bean) -> () -> m.writeValueAsString(bean.getConstructor().newInstance()),
-                Direction.SERIALIZER);
-    }
-
-    // A writer's loader with another copy of the helpers it calls.
-    @Test
-    public void writeHelpersDefinedAgainNotUsed() throws Exception {
-        assertDescriptorTypeCopyNotUsed(Bean.class, WriteHelpers.class, Bean.class,
-                (m, bean) -> () -> m.writeValueAsString(bean.getConstructor().newInstance()),
-                Direction.SERIALIZER);
-    }
-
-    // A reader's loader with another copy of a Jackson class that only the
-    // generated code names (it reads tokens): without the check, the first
-    // read threw a LinkageError.
+    // A Jackson class that only the generated code names.
     @Test
     public void jacksonClassDefinedAgainNotUsed() throws Exception {
-        assertDescriptorTypeCopyNotUsed(Bean.class, JsonToken.class, Bean.class,
-                (m, bean) -> () -> m.writeValueAsString(m.readValue("{\"y\":5,\"x\":7}", bean)),
-                Direction.SERIALIZER, Direction.DESERIALIZER);
-    }
-
-    @Test
-    public void buildResultTypeDefinedAgainNotUsed() throws Exception {
-        assertDescriptorTypeCopyNotUsed(Built.class, Built.class, BuiltBuilder.class,
-                (m, bean) -> () -> String.valueOf(m.readValue("{\"a\":3}", bean)),
-                Direction.DESERIALIZER);
+        assertNotUsedWithCopyOf(JsonToken.class);
     }
 
     // At build time: a bean whose own loader has another copy of the type its
@@ -224,40 +216,15 @@ public class PrebakedLoaderTest
         }
     }
 
-    // use: with a mapper, on the class of bake's name in beans. The codecs
-    // are used with no copy in dir (control), and not with the copy.
-    private void assertDescriptorTypeCopyNotUsed(Class<?> bake, Class<?> copy, Class<?> codecBean,
-            BiFunction<ObjectMapper, Class<?>, Callable<String>> use, Direction... directions)
-            throws Exception {
-        bake(bake);
-        try (ChildFirstLoader beans = beans(); ChildFirstLoader codecs = codecs(beans)) {
-            Class<?> bean = Prebake.in(beans, bake);
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
-            assertEquals(attempt(use.apply(JsonMapper.builder().build(), bean)),
-                    attempt(use.apply(JsonMapper.builder().addModule(module).build(), bean)));
-            assertTrue(lookups(module, codecBean, directions).stream().allMatch(Lookup::found));
-        }
+    // The bean's loader has a copy of a class that every codec links: the
+    // codecs are not used, and nothing fails.
+    private void assertNotUsedWithCopyOf(Class<?> copy) throws Exception {
+        bake(Bean.class);
         copy(copy);
-        try (ChildFirstLoader beans = beans(); ChildFirstLoader codecs = codecs(beans)) {
-            Class<?> bean = Prebake.in(beans, bake);
-            assertNotSame(beans.loadClass(copy.getName()), codecs.loadClass(copy.getName()));
-            BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
-            ObjectMapper bb = JsonMapper.builder().addModule(module).build();
-            String expected = attempt(use.apply(JsonMapper.builder().build(), bean));
-            assertEquals(expected, attempt(use.apply(bb, bean)));
-            assertEquals(expected, attempt(use.apply(bb, bean)));
-            assertTrue(lookups(module, codecBean, directions).stream().noneMatch(Lookup::found));
+        try (ChildFirstLoader beans = beans()) {
+            assertNotSame(copy, beans.loadClass(copy.getName()));
+            assertTrue(run(beans).stream().noneMatch(Lookup::found));
         }
-    }
-
-    // The lookups of the bean: one in each of the directions used, no other.
-    private static List<Lookup> lookups(BlackbirdModule module, Class<?> bean,
-            Direction... directions) {
-        List<Lookup> lookups = module.prebakedCodecs().lookups().stream()
-                .filter(l -> l.beanClassName().equals(bean.getName())).toList();
-        assertEquals(List.of(directions), lookups.stream().map(Lookup::direction).toList(),
-                module.prebakedCodecs().lookups().toString());
-        return lookups;
     }
 
     // Writes and reads a Bean of beans; as plain Jackson does, and the lookups.

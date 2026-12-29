@@ -156,6 +156,9 @@ final class BBReaderFactory
             return gate("object id");
         }
         Class<?> beanClass = delegate.handledType();
+        if (staticCodecs.linksStatically() && StaticLinkage.ofPlatform(beanClass)) {
+            return gate("class of the JDK");
+        }
         if (Modifier.isAbstract(beanClass.getModifiers())) {
             return gate("abstract");
         }
@@ -222,7 +225,7 @@ final class BBReaderFactory
         }
         // At run time the builder class itself may be private: the codec never
         // names it (the instantiator creates it, and the handles are erased).
-        // A STATIC codec links the build method, which must be public.
+        // A STATIC codec links the build method (see StaticLinkage).
         if (build.getParameterCount() != 0) {
             return gate("builder shape");
         }

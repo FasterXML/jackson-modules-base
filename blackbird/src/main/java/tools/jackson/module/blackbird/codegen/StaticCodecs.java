@@ -14,6 +14,7 @@ import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.deser.bean.BeanDeserializerBase;
 import tools.jackson.databind.deser.bean.BeanPropertyMap;
+import tools.jackson.databind.introspect.AnnotatedConstructor;
 import tools.jackson.databind.ser.bean.BeanSerializerBase;
 import tools.jackson.databind.util.NativeImageUtil;
 import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
@@ -33,7 +34,7 @@ import tools.jackson.module.blackbird.internal.WriteHelpers;
  * Where a module in STATIC linkage gets its codecs. A codec is HIDDEN, a
  * hidden class defined at run time that reaches the bean's members through
  * method handles and other values in its class data; or STATIC, an ordinary
- * class that links the bean's public members by name and takes its other
+ * class in the bean's package that links its members by name and takes its other
  * values from CodecArguments, so that it can be emitted at build time and
  * shipped. STATIC codecs are the classes shipped with the application at run
  * time, or classes emitted and defined on demand at build time and in tests.
@@ -114,6 +115,7 @@ public interface StaticCodecs
     List<Class<?>> NAMED = List.of(tools.jackson.core.JsonGenerator.class,
             tools.jackson.core.JsonParser.class, tools.jackson.core.JsonToken.class,
             tools.jackson.core.SerializableString.class,
+            tools.jackson.core.io.SerializedString.class,
             tools.jackson.core.sym.PropertyNameMatcher.class,
             tools.jackson.core.type.WritableTypeId.class,
             tools.jackson.databind.DeserializationContext.class,
@@ -175,12 +177,21 @@ public interface StaticCodecs
                 }
             }
             try {
-                return codecClass.getConstructor(CodecArguments.class).newInstance(args);
+                // Called from databind: on the module path, the bean's package
+                // is open to it, and need not be to Blackbird.
+                AnnotatedConstructor constructor = new AnnotatedConstructor(null,
+                        codecClass.getConstructor(CodecArguments.class), null, null);
+                constructor.fixAccess(true);
+                return constructor.call1(args);
             } catch (InvocationTargetException e) {
                 if (e.getCause() instanceof VirtualMachineError vme) {
                     throw vme; // as if the constructor were called directly
                 }
                 throw e;
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IllegalStateException(e); // call1 declares it
             }
         }
     }

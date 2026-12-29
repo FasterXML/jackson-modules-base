@@ -12,7 +12,6 @@ import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -22,17 +21,14 @@ import tools.jackson.module.blackbird.PackageVersion;
 
 /**
  * STATIC linkage: the member accesses of a codec that is an ordinary class in
- * another package and class loader (a prebaked codec), as direct instructions
- * instead of class-data handles. Only what any class in another package can
- * link qualifies: public members of public, exported, non-hidden classes. A
- * member that does not becomes a STOCK arm, or takes the fallback HIDDEN takes
- * on an IllegalAccessException. {@link Class#getModifiers()} gives source
- * modifiers, so a protected member class counts as not linkable.
+ * the bean's package (a prebaked codec), as direct instructions instead of
+ * class-data handles. Only what the JVM lets such a class link qualifies: not
+ * a private member, nor a type or a member that its package cannot access. A
+ * member that does not qualify becomes a STOCK arm, or takes the fallback
+ * HIDDEN takes on an IllegalAccessException.
  */
 public final class StaticLinkage
 {
-    private static final String CODEC_PACKAGE = "tools.jackson.module.blackbird.generated";
-
     // The start of every plan key: a codec built with another release of
     // Blackbird is not found. Jackson components are released together.
     static final String KEY_START = "blackbird=" + PackageVersion.VERSION;
@@ -70,9 +66,10 @@ public final class StaticLinkage
      * The final fields of a STATIC codec, which its constructor fills in this
      * order from CodecArguments, and its member links by handle name. viewed:
      * the writer arms whose property declares views, decided once for the key.
+     * names: the static final fields for property names, with their values.
      */
     record Form(List<String> fieldNames, List<ClassDesc> fieldTypes,
-            Map<String, Link> links, Set<Integer> viewed)
+            Map<String, Link> links, Set<Integer> viewed, Map<String, String> names)
     {
         // Canonical form for plan keys.
         String key() {
@@ -83,6 +80,10 @@ public final class StaticLinkage
                 }
                 sb.append(fieldNames.get(i)).append(':')
                         .append(fieldTypes.get(i).descriptorString());
+            }
+            sb.append("|names=");
+            for (Map.Entry<String, String> e : names.entrySet()) {
+                sb.append(e.getKey()).append(framed(e.getValue()));
             }
             return sb.toString();
         }
@@ -120,7 +121,7 @@ public final class StaticLinkage
      */
     public static Link setter(Method setter, Class<?> owner) {
         if (setter.getParameterCount() != 1 || !accessible(setter, owner)
-                || !canName(setter.getParameterTypes()[0])) {
+                || !canName(setter.getParameterTypes()[0], owner)) {
             return null;
         }
         return invoke(setter);
@@ -129,22 +130,22 @@ public final class StaticLinkage
     /** A non-final instance field write, or null. */
     public static Link fieldPut(Field field, Class<?> owner) {
         if (Modifier.isFinal(field.getModifiers()) || !accessible(field, owner)
-                || !canName(field.getType())) {
+                || !canName(field.getType(), owner)) {
             return null;
         }
         return new Link(Link.Op.PUT_FIELD, describe(field.getDeclaringClass()), false,
                 field.getName(), null, describe(field.getType()), field);
     }
 
-    /** A public constructor of the concrete owner itself; arguments are cast to its types. */
+    /** A non-private constructor of the concrete owner itself; arguments are cast to its types. */
     public static Link constructor(Constructor<?> ctor, Class<?> owner) {
-        if (ctor.getDeclaringClass() != owner || !Modifier.isPublic(ctor.getModifiers())
+        if (ctor.getDeclaringClass() != owner || Modifier.isPrivate(ctor.getModifiers())
                 || Modifier.isAbstract(owner.getModifiers()) || owner.isInterface()
-                || !canName(owner)) {
+                || !canName(owner, owner)) {
             return null;
         }
         for (Class<?> p : ctor.getParameterTypes()) {
-            if (!canName(p)) {
+            if (!canName(p, owner)) {
                 return null;
             }
         }
@@ -153,27 +154,27 @@ public final class StaticLinkage
     }
 
     /**
-     * Whether code in {@code owner}'s class loader resolves every class of the
-     * member as the member does. True only when each is of the platform or of
-     * that loader: to ask the loader about a class of another one could load a
-     * second copy of it, which the stock property never does.
+     * Whether the types of a member that {@code owner} declares or inherits
+     * are the ones that {@code owner}'s class loader resolves: always so for
+     * a member declared in that loader, and for one of the platform. For a
+     * member inherited from a class of another loader, the answer could need
+     * a class load that the stock property never does, so it is false.
      */
     public static boolean sharesTypes(Link link, Class<?> owner) {
-        List<Class<?>> linked = new ArrayList<>();
-        StaticCodecs.addLinked(linked, link.member());
-        for (Class<?> c : linked) {
-            ClassLoader loader = c.getClassLoader();
-            if (loader != null && loader != owner.getClassLoader()
-                    && loader != ClassLoader.getPlatformClassLoader()) {
-                return false;
-            }
-        }
-        return true;
+        Class<?> declaring = link.member().getDeclaringClass();
+        return declaring.getClassLoader() == owner.getClassLoader() || ofPlatform(declaring);
     }
 
-    // Whether a class in another package and class loader can name it in an
-    // access-checked symbolic reference (owner, checkcast, new).
-    private static boolean canName(Class<?> type) {
+    /** Whether no codec can be in the class's package, as a class of the JDK. */
+    public static boolean ofPlatform(Class<?> type) {
+        ClassLoader loader = type.getClassLoader();
+        return loader == null || loader == ClassLoader.getPlatformClassLoader();
+    }
+
+    // Whether a class beside owner can name type in an access-checked
+    // symbolic reference (owner, checkcast, new). To the JVM, a private or
+    // protected member class is a package-private or public one.
+    private static boolean canName(Class<?> type, Class<?> owner) {
         Class<?> c = type;
         while (c.isArray()) {
             c = c.getComponentType();
@@ -181,36 +182,35 @@ public final class StaticLinkage
         if (c.isPrimitive()) {
             return true;
         }
-        return !c.isHidden() && Modifier.isPublic(c.getModifiers())
-                && c.getModule().isExported(c.getPackageName());
+        return !c.isHidden() && (samePackage(c, owner) || (Modifier.isPublic(c.getModifiers())
+                && c.getModule().isExported(c.getPackageName(), owner.getModule())));
+    }
+
+    private static boolean samePackage(Class<?> a, Class<?> b) {
+        return a.getClassLoader() == b.getClassLoader()
+                && a.getPackageName().equals(b.getPackageName());
     }
 
     /**
-     * The codec class name of a plan: the bean's binary name ('.' to '_', '_'
-     * to "__"; cut so the file name stays within 255 bytes of UTF-8) and the
-     * first 128 bits of the SHA-256 of the plan key's UTF-16 code units (the
-     * key holds the whole bean name).
+     * The codec class name of a plan, in the bean's package: the bean's name
+     * in that package (cut so that the file name stays within 255 bytes of
+     * UTF-8) and the first 128 bits of the SHA-256 of the plan key's UTF-16
+     * code units (the key holds the whole bean name).
      */
     static String className(String kind, Class<?> beanClass, String planKey) {
         String fqn = beanClass.getName();
-        StringBuilder sb = new StringBuilder(CODEC_PACKAGE.length() + fqn.length() + 24);
-        sb.append(CODEC_PACKAGE).append('.').append(kind).append('_');
+        String bean = ReaderCodegen.codecName(beanClass);
+        StringBuilder sb = new StringBuilder(fqn.length() + 48);
+        sb.append(fqn, 0, fqn.lastIndexOf('.') + 1).append(kind).append('_');
         // kind_bean_digest.class, counting 3 bytes per surrogate
         int room = 255 - kind.length() - 2 - 32 - ".class".length();
-        for (int i = 0; i < fqn.length(); i++) {
-            char c = fqn.charAt(i);
-            room -= (c == '_' || (c >= 0x80 && c < 0x800)) ? 2 : (c < 0x80) ? 1 : 3;
+        for (int i = 0; i < bean.length(); i++) {
+            char c = bean.charAt(i);
+            room -= (c < 0x80) ? 1 : (c < 0x800) ? 2 : 3;
             if (room < (Character.isHighSurrogate(c) ? 3 : 0)) {
                 break;
             }
-            switch (c) {
-                case '.' -> sb.append('_');
-                case '_' -> sb.append("__");
-                // A hidden bean class ("Foo/0x..."): its codec can never be
-                // prebaked, but the name must still be a valid binary name.
-                case '/' -> sb.append('$');
-                default -> sb.append(c);
-            }
+            sb.append(c);
         }
         // The code units as they are: a charset encoder would replace an
         // unpaired surrogate, so two keys could share their bytes.
@@ -227,8 +227,11 @@ public final class StaticLinkage
     // owner (the bean or builder class) is only checked to inherit the
     // member; the instruction names the declaring class (see Link).
     private static boolean accessible(Member m, Class<?> owner) {
-        return Modifier.isPublic(m.getModifiers()) && !Modifier.isStatic(m.getModifiers())
-                && canName(m.getDeclaringClass()) && m.getDeclaringClass().isAssignableFrom(owner);
+        Class<?> declaring = m.getDeclaringClass();
+        return !Modifier.isStatic(m.getModifiers()) && declaring.isAssignableFrom(owner)
+                && canName(declaring, owner) && (samePackage(declaring, owner)
+                        ? !Modifier.isPrivate(m.getModifiers())
+                        : Modifier.isPublic(m.getModifiers()));
     }
 
     private static Link invoke(Method m) {

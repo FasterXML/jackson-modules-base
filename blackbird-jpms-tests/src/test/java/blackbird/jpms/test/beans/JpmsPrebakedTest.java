@@ -7,7 +7,6 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -30,8 +29,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Blackbird as a named module: prebaked codecs in the unnamed module of a class
  * loader, with the beans they serve, use Blackbird's internal package, which is
- * exported to that loader's unnamed module at lookup. A bean of a package that
- * this module only opens to databind gets codecs that link none of its members.
+ * exported to that loader's unnamed module at lookup.
  */
 public class JpmsPrebakedTest
 {
@@ -120,25 +118,14 @@ public class JpmsPrebakedTest
         }
     }
 
-    // A public bean of a package this module opens to databind only: the
-    // generator links none of its members (every property stays stock), so
-    // its codecs name no class of that package (Open's, the control, name
-    // Open); the lookup through its loader, the boot layer's, finds none of
-    // them, and it reads and writes as plain.
+    // A bean of this module, which ships no codec: none is found, and it
+    // reads and writes as plain.
     @Test
     public void beanOfAPackageOpenedOnlyToDatabind() throws Exception {
         assertTrue(Closed.class.getModule().isNamed());
         assertFalse(Closed.class.getModule().isExported(Closed.class.getPackageName()));
-        StaticCodecGenerator.Result r = StaticCodecGenerator.generate(JsonMapper.builder().build(),
-                List.of(Closed.class, Open.class), (type, why) -> fail(type + ": " + why));
-        assertEquals(4, r.files().size(), r.classNames().toString());
-        for (Map.Entry<String, String> c : r.classNames().entrySet()) {
-            String bytes = new String(r.files().get(c.getKey().replace('.', '/') + ".class"),
-                    StandardCharsets.ISO_8859_1);
-            assertFalse(bytes.contains("blackbird/jpms/test/closed/"), c.getKey());
-            assertEquals(c.getValue().equals(Open.class.getName()),
-                    bytes.contains(Open.class.getName().replace('.', '/')), c.getKey());
-        }
+        assertEquals(2, StaticCodecGenerator.generate(JsonMapper.builder().build(),
+                List.of(Closed.class), (type, why) -> fail(type + ": " + why)).files().size());
         BlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
         assertSameAsPlain(module, List.of(Closed.class));
         String closed = Closed.class.getName();

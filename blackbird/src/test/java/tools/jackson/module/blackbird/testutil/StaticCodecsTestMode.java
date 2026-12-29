@@ -6,6 +6,7 @@ import java.lang.classfile.constantpool.ClassEntry;
 import java.lang.classfile.constantpool.MethodTypeEntry;
 import java.lang.classfile.constantpool.NameAndTypeEntry;
 import java.lang.classfile.constantpool.PoolEntry;
+import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -26,8 +27,7 @@ import tools.jackson.module.blackbird.ser.BBSerializerModifier;
  * With the system property {@value #PROPERTY} set to {@code true},
  * {@link #module()} returns a {@link BlackbirdModule} whose provider emits
  * each planned codec in STATIC linkage, defines it in this JVM as an
- * ordinary class (one class loader per codec, whose parent is the bean's
- * class loader), and serves it as a prebaked codec would be served. Without
+ * ordinary class in the bean's package, and serves it as a prebaked codec would be served. Without
  * the property it returns {@code new BlackbirdModule()} (HIDDEN), so the
  * default test run is unchanged.
  *<p>
@@ -96,8 +96,10 @@ public final class StaticCodecsTestMode implements StaticCodecs, java.io.Seriali
                 return null;
             }
             checkNamed(plan, bytes);
-            Class<?> codecClass = new TestCodecLoader(beanClass.getClassLoader())
-                    .define(plan.className(), bytes);
+            Class<?> codecClass = define(beanClass, bytes);
+            if (codecClass == null) {
+                return null;
+            }
             entry = new Entry(plan.key(), codecClass, bytes);
             plans.put(plan.className(), entry);
         } else if (!entry.key().equals(plan.key())) {
@@ -113,6 +115,18 @@ public final class StaticCodecsTestMode implements StaticCodecs, java.io.Seriali
         }
         // The checks and the instantiation of the shipped path (null: a miss).
         return plan.instantiate(entry.codecClass());
+    }
+
+    // Null for a bean of a named module that is not open to this one, as those
+    // of databind: no build can add a codec class to it either.
+    private static Class<?> define(Class<?> beanClass, byte[] bytes)
+            throws ReflectiveOperationException {
+        Module module = beanClass.getModule();
+        if (!module.isOpen(beanClass.getPackageName(), StaticCodecsTestMode.class.getModule())) {
+            return null;
+        }
+        StaticCodecsTestMode.class.getModule().addReads(module);
+        return MethodHandles.privateLookupIn(beanClass, MethodHandles.lookup()).defineClass(bytes);
     }
 
     private static final Pattern CLASS_IN_DESCRIPTOR = Pattern.compile("L([^;]*);");
@@ -152,23 +166,6 @@ public final class StaticCodecsTestMode implements StaticCodecs, java.io.Seriali
                             + ", which its plan does not link");
                 }
             }
-        }
-    }
-
-    // Sees the bean's classes first, then Blackbird's (and so Jackson's).
-    private static final class TestCodecLoader extends ClassLoader
-    {
-        TestCodecLoader(ClassLoader beanLoader) {
-            super("blackbird-static-test-codec", beanLoader);
-        }
-
-        @Override
-        protected Class<?> findClass(String name) throws ClassNotFoundException {
-            return Class.forName(name, false, BlackbirdModule.class.getClassLoader());
-        }
-
-        Class<?> define(String name, byte[] bytes) {
-            return defineClass(name, bytes, 0, bytes.length);
         }
     }
 }

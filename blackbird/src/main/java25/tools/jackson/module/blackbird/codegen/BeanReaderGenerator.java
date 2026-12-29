@@ -22,6 +22,8 @@ import java.util.Optional;
 
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
+import tools.jackson.core.SerializableString;
+import tools.jackson.core.io.SerializedString;
 import tools.jackson.core.sym.PropertyNameMatcher;
 import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.DeserializationFeature;
@@ -168,6 +170,10 @@ final class BeanReaderGenerator
 
     record StaticTarget(ClassDesc thisClass, StaticLinkage.Form form) {}
 
+    private static final ClassDesc CD_SERIALIZABLE_STRING = Descs.of(SerializableString.class);
+    private static final ClassDesc CD_SERIALIZED_STRING = Descs.of(SerializedString.class);
+    private static final MethodTypeDesc MTD_SERIALIZED_STRING =
+            MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String);
     private static final ClassDesc CD_CODEC_ARGS = Descs.of(CodecArguments.class);
     private static final MethodTypeDesc MTD_STATIC_CTOR =
             MethodTypeDesc.of(ConstantDescs.CD_void, CD_CODEC_ARGS);
@@ -193,6 +199,7 @@ final class BeanReaderGenerator
     // A STATIC class is of Java 25 whatever JDK bakes it. Its data fields,
     // and a constructor that passes the named CodecArguments accessors to the
     // base constructor, then fills the fields from CodecArguments.data(index).
+    // Property names are static final fields.
     static void emitStaticConstructor(java.lang.classfile.ClassBuilder clb, StaticTarget t,
             ClassDesc base, MethodTypeDesc baseCtor, String... accessors) {
         clb.withVersion(ClassFile.JAVA_25_VERSION, 0);
@@ -200,6 +207,21 @@ final class BeanReaderGenerator
         for (int k = 0; k < form.fieldNames().size(); k++) {
             clb.withField(form.fieldNames().get(k), form.fieldTypes().get(k),
                     ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+        }
+        if (!form.names().isEmpty()) {
+            for (String field : form.names().keySet()) {
+                clb.withField(field, CD_SERIALIZABLE_STRING,
+                        ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL);
+            }
+            clb.withMethodBody(ConstantDescs.CLASS_INIT_NAME, ConstantDescs.MTD_void,
+                    ClassFile.ACC_STATIC, cob -> {
+                        form.names().forEach((field, name) -> cob.new_(CD_SERIALIZED_STRING).dup()
+                                .loadConstant(name)
+                                .invokespecial(CD_SERIALIZED_STRING, ConstantDescs.INIT_NAME,
+                                        MTD_SERIALIZED_STRING)
+                                .putstatic(t.thisClass(), field, CD_SERIALIZABLE_STRING));
+                        cob.return_();
+                    });
         }
         clb.withMethod(ConstantDescs.INIT_NAME, MTD_STATIC_CTOR, ClassFile.ACC_PUBLIC,
                 mb -> mb.with(params("args")).withCode(cob -> {
@@ -335,6 +357,10 @@ final class BeanReaderGenerator
         StaticTarget target = staticTarget();
         if (target == null) {
             cob.ldc(Descs.classDataEntry(name, type));
+            return;
+        }
+        if (target.form().names().containsKey(name)) {
+            cob.getstatic(target.thisClass(), name, type);
             return;
         }
         // A getfield of another field or type would fail when the codec runs.

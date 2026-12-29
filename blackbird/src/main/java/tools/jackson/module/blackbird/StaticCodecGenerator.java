@@ -260,8 +260,7 @@ public final class StaticCodecGenerator
                 drop(plan.direction(), plan.beanClass(),
                         "its class loader resolves a class it links to another class");
             } else {
-                _defined.put(plan.className(),
-                        PrebakedCodecs.lookupClass(plan.beanClass()).getName());
+                _defined.put(plan.className(), plan.beanClass().getName());
                 _files.put(plan.className().replace('.', '/') + ".class", bytes);
             }
             return null;
@@ -288,7 +287,7 @@ public final class StaticCodecGenerator
     {
         CodecLoader(ClassLoader beanLoader) {
             super("blackbird-prebaked-codec", beanLoader);
-            PrebakedCodecs.exportInternal(this);
+            PrebakedCodecs.exportInternal(getUnnamedModule());
         }
 
         @Override
