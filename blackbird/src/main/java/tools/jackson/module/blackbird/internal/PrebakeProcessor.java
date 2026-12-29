@@ -43,8 +43,11 @@ public final class PrebakeProcessor extends AbstractProcessor
 
     private final Set<String> _requested = new HashSet<>();
 
-    // Those whose class file this compilation wrote: none after an error.
+    // Those whose class file this compilation wrote.
     private final List<String> _compiled = new ArrayList<>();
+
+    // The classes that javac analyzed and did not write: those with an error.
+    private final Set<String> _unwritten = new HashSet<>();
 
     @Override
     public Set<String> getSupportedAnnotationTypes() {
@@ -82,14 +85,23 @@ public final class PrebakeProcessor extends AbstractProcessor
             JavacTask.instance(processingEnv).addTaskListener(new TaskListener() {
                 @Override
                 public void finished(TaskEvent event) {
-                    if (event.getKind() == TaskEvent.Kind.GENERATE) {
+                    TypeElement type = event.getTypeElement();
+                    if (event.getKind() == TaskEvent.Kind.ANALYZE) {
+                        // Not package-info and module-info, which can have no class file.
+                        if (type != null && !type.getSimpleName().toString().endsWith("-info")) {
+                            _unwritten.add(processingEnv.getElementUtils()
+                                    .getBinaryName(type).toString());
+                        }
+                    } else if (event.getKind() == TaskEvent.Kind.GENERATE) {
                         String name = processingEnv.getElementUtils()
-                                .getBinaryName(event.getTypeElement()).toString();
+                                .getBinaryName(type).toString();
+                        _unwritten.remove(name);
                         if (_requested.contains(name)) {
                             _compiled.add(name);
                         }
                     } else if (event.getKind() == TaskEvent.Kind.COMPILATION
-                            && !_requested.isEmpty() && _compiled.size() == _requested.size()) {
+                            && !_requested.isEmpty() && _compiled.size() == _requested.size()
+                            && _unwritten.isEmpty()) {
                         generate();
                     }
                 }

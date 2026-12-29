@@ -43,6 +43,11 @@ public class PrebakeProcessorTest
     }
 
     private static Compiled compile(Path dir, String... sources) throws Exception {
+        return compile(dir, List.of(), sources);
+    }
+
+    private static Compiled compile(Path dir, List<Path> more, String... sources)
+            throws Exception {
         Path blackbird = Path.of(BlackbirdModule.class.getProtectionDomain().getCodeSource()
                 .getLocation().toURI());
         if (Files.isRegularFile(blackbird)) {
@@ -52,10 +57,10 @@ public class PrebakeProcessorTest
         }
         Path src = Files.createDirectories(dir.resolve("src"));
         Path out = Files.createDirectories(dir.resolve("out"));
-        List<Path> files = new ArrayList<>();
+        List<Path> files = new ArrayList<>(more);
         for (int i = 0; i < sources.length; i++) {
             String name = sources[i].contains("module app") ? "module-info"
-                    : sources[i].replaceFirst("(?s).*?(?:class|record) (\\w+).*", "$1");
+                    : sources[i].replaceFirst("(?s).*?(?:class|record|interface) (\\w+).*", "$1");
             files.add(Files.writeString(src.resolve(name + ".java"), sources[i]));
         }
         boolean modular = files.stream().anyMatch(f -> f.endsWith("module-info.java"));
@@ -175,10 +180,25 @@ public class PrebakeProcessorTest
 
     @Test
     public void nothingAfterACompilationError(@TempDir Path dir) throws Exception {
-        Compiled c = compile(dir, "package app; public class Order { int x = \"\"; }",
+        String order = "package app; public class Order { int x = \"\"; }";
+        String mapper = mapper("@PrebakeCodecs(Order.class)", "return new JsonMapper();");
+        for (List<String> sources : List.of(List.of(order, mapper), List.of(mapper, order))) {
+            Compiled c = compile(dir, sources.toArray(String[]::new));
+            assertFalse(c.success());
+            assertEquals(1, c.diagnostics().size(), c.toString());
+            assertEquals(List.of(), c.codecs());
+        }
+    }
+
+    @Test
+    public void packageInfoAndNestedTypes(@TempDir Path dir) throws Exception {
+        Path source = Files.writeString(Files.createDirectories(dir.resolve("src"))
+                .resolve("package-info.java"), "/** Doc. */ package app;");
+        Compiled c = compile(dir, List.of(source), ORDER,
+                "package app; interface Outer { enum E { A { } } record R(int x) { } }",
                 mapper("@PrebakeCodecs(Order.class)", "return new JsonMapper();"));
-        assertFalse(c.success());
-        assertEquals(1, c.diagnostics().size(), c.toString());
+        assertTrue(c.success(), c.toString());
+        assertEquals(2, c.codecs().size(), c.toString());
     }
 
     @Test
