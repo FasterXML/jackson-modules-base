@@ -293,9 +293,9 @@ Deserialization (JSON to POJOs):
   still calls the creator directly. A read that needs an argument check of the
   stock creator (a missing required argument,
   `FAIL_ON_MISSING_CREATOR_PROPERTIES`, `FAIL_ON_NULL_CREATOR_PROPERTIES`)
-  still goes through it. So does a read whose absent value throws or is not
-  the exact wrapper of a primitive argument, and every read with a missing
-  argument of a creator too large for this code.
+  still goes through it. So does a read whose absent value is not the exact
+  wrapper of a primitive argument, and every read with a missing argument of a
+  creator too large for this code.
 - Builder-based beans (for example Immutables types): fluent setter calls
   through constant handles, and the build method called through a constant
   handle.
@@ -321,9 +321,9 @@ back references, or wrappers from a `ValueDeserializerModifier`), a
 non-default null serializer, an applied view, or value suppression. A bean
 keeps the stock deserializer or serializer when it has Object Ids, a
 delegating creator, an external type id, or unwrapped or merging properties. A
-bean with a property-based creator also keeps the stock deserializer when it
-has a property that is not a parameter of the creator (such as one with a
-setter), an any-setter, or injectable values. A bean whose own shape is
+bean with a property-based creator also keeps the stock deserializer when its
+class is abstract, or when it has a property that is not a parameter of the
+creator (such as one with a setter), an any-setter, or injectable values. A bean whose own shape is
 `@JsonFormat(shape = JsonFormat.Shape.ARRAY)` (by annotation or config
 override) keeps the stock deserializer and serializer: stock reads and
 writes it with its own as-array code. HotSpot does not compile methods over

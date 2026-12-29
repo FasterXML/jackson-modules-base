@@ -21,6 +21,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.ObjectReader;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.deser.DeserializationProblemHandler;
 import tools.jackson.databind.exc.IgnoredPropertyException;
 import tools.jackson.databind.exc.MismatchedInputException;
 import tools.jackson.databind.exc.UnrecognizedPropertyException;
@@ -253,6 +254,12 @@ public class CreatorsDiffTest extends DifferentialTestBase
     public static class Null extends AbsentOnSecondCall<Integer> {
         @Override
         Object first(DeserializationContext ctxt) { return null; }
+
+        @Override
+        public Object getAbsentValue(DeserializationContext ctxt) {
+            super.getAbsentValue(ctxt);
+            return null;
+        }
     }
 
     public static class Short extends AbsentOnSecondCall<Integer> {
@@ -289,15 +296,50 @@ public class CreatorsDiffTest extends DifferentialTestBase
     }
 
     private static String readAndCount(ObjectMapper mapper, Class<?> type) {
+        return readAndCount(mapper, type, "{\"a\":1}");
+    }
+
+    private static String readAndCount(ObjectMapper mapper, Class<?> type, String doc) {
         ObjectReader reader = mapper.readerFor(type);
         ABSENT_CALLS.set(0);
         String result;
         try {
-            result = mapper.writeValueAsString(reader.readValue("{\"a\":1}"));
+            result = mapper.writeValueAsString(reader.readValue(doc));
         } catch (RuntimeException e) {
             result = e.toString();
         }
         return result + ", calls: " + ABSENT_CALLS.get();
+    }
+
+    public record RejectsRec(int a) {
+        public RejectsRec {
+            if (a < 0) {
+                throw new IllegalArgumentException("a: " + a);
+            }
+        }
+    }
+
+    // The value of the handler for a failed absent value is the result. For a failed
+    // creator, stock also reads the unknown properties into it.
+    @Test
+    public void handlerReplacesTheBean() {
+        for (Object bean : List.of(new ThrowsRec(8, 8, 8), new RejectsRec(8))) {
+            for (boolean failOnUnknown : new boolean[] { true, false }) {
+                Mappers m = mappers(b -> b.addHandler(new DeserializationProblemHandler() {
+                            @Override
+                            public Object handleInstantiationProblem(DeserializationContext ctxt,
+                                    Class<?> type, Object argument, Throwable t) {
+                                return bean;
+                            }
+                        }).configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+                                failOnUnknown));
+                for (String doc : List.of("{\"a\":-1}", "{\"zz\":{\"y\":1},\"a\":-1}")) {
+                    assertEquals(readAndCount(m.stock(), bean.getClass(), doc),
+                            readAndCount(m.blackbird(), bean.getClass(), doc), doc);
+                }
+                assertGeneratedReader(m.blackbird(), bean.getClass());
+            }
+        }
     }
 
     @Test

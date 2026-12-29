@@ -289,9 +289,10 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
     // component missing is that of the first missing one's absent value. Any
     // other failure is the constructor's, and goes where StdValueInstantiator
     // sends it. Either way a failure ends in wrapInstantiationProblem, as in
-    // the stock loop.
+    // the stock loop. If a problem handler gives a value there, that value is
+    // the result as it is, without _creatorFinish.
     protected final Object _creatorBuild(JsonParser p, DeserializationContext ctxt, long seen,
-            Object[] values, Throwable failure) {
+            Object[] values, Throwable failure, Object referrings, Object buffered) {
         SettableBeanProperty[] props = _propertyBasedCreator.allPropertiesInOrder();
         int firstAbsent = Long.numberOfTrailingZeros(~seen);
         if (firstAbsent < props.length && failure != null) {
@@ -302,12 +303,14 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
                 return _absentValueProblem(ctxt, props[firstAbsent], failure);
             }
         } else if (failure != null) {
+            Object bean;
             try {
-                return ReaderSupport.creatorProblem((StdValueInstantiator) _valueInstantiator,
+                bean = ReaderSupport.creatorProblem((StdValueInstantiator) _valueInstantiator,
                         ctxt, values, failure);
             } catch (Exception e) {
                 return wrapInstantiationProblem(ctxt, e);
             }
+            return _creatorFinish(ctxt, bean, referrings, buffered);
         }
         PropertyValueBuffer buffer = _propertyBasedCreator.startBuilding(p, ctxt, null, false);
         for (int i = 0; i < props.length; i++) {
@@ -315,11 +318,13 @@ public abstract class GeneratedReaderBase extends BeanDeserializer
                 buffer.assignParameter(props[i], values[i]);
             }
         }
+        Object bean;
         try {
-            return _propertyBasedCreator.build(ctxt, buffer);
+            bean = _propertyBasedCreator.build(ctxt, buffer);
         } catch (Exception e) {
             return wrapInstantiationProblem(ctxt, e);
         }
+        return _creatorFinish(ctxt, bean, referrings, buffered);
     }
 
     // As stock PropertyValueBuffer._findMissing and the stock loop. The provider

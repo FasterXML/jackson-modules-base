@@ -13,7 +13,7 @@ import tools.jackson.module.blackbird.codegen.ReaderCodegen.ViewStrategy;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Outside record mode, only STOCK arms go without a generated store. A
+ * Outside creator mode, only STOCK arms go without a generated store. A
  * factory that breaks this fails generation, so strict-mode tests report it,
  * instead of the arm quietly taking the stock path.
  */

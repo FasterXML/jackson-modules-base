@@ -125,7 +125,7 @@ final class BeanReaderGenerator
             CD_OBJECT, CD_DESER_CONTEXT, CD_OBJECT, CD_OBJECT, CD_OBJECT);
     private static final MethodTypeDesc MTD_CREATOR_BUILD = MethodTypeDesc.of(CD_OBJECT,
             CD_JSON_PARSER, CD_DESER_CONTEXT, ConstantDescs.CD_long,
-            CD_OBJECT.arrayType(), CD_THROWABLE);
+            CD_OBJECT.arrayType(), CD_THROWABLE, CD_OBJECT, CD_OBJECT);
     private static final MethodTypeDesc MTD_RAW_ABSENT_VALUE = MethodTypeDesc.of(
             Descs.of(RuntimeException.class), CD_OBJECT);
     private static final MethodTypeDesc MTD_CREATOR_FORWARD_REF = MethodTypeDesc.of(CD_OBJECT,
@@ -1256,9 +1256,9 @@ final class BeanReaderGenerator
             }
             cob.aastore();
         }
-        cob.aload(pendingSlot);
+        cob.aload(pendingSlot).aload(referringsSlot).aload(unknownSlot);
         cob.invokevirtual(base, "_creatorBuild", MTD_CREATOR_BUILD);
-        cob.astore(beanSlot);
+        cob.areturn();
         cob.labelBinding(finish);
         // Forward references and buffered unknown properties, in stock's
         // order (see _creatorFinish); neither on the common path.
