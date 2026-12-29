@@ -32,15 +32,9 @@ public final class StaticLinkage
 {
     private static final String CODEC_PACKAGE = "tools.jackson.module.blackbird.generated";
 
-    // Digest of the internal API that codec classes link, in every plan key: a
-    // codec built against another API is not found. PrebakedKeyTest recomputes it.
-    static final String INTERNAL_API = "052a15da645a739e";
-
-    // The start of every plan key. Codecs also call jackson-core and
-    // jackson-databind: one built against other versions is not found.
-    static final String KEY_START = "blackbird=" + PackageVersion.VERSION + "/" + INTERNAL_API
-            + "|core=" + tools.jackson.core.json.PackageVersion.VERSION
-            + "|databind=" + tools.jackson.databind.cfg.PackageVersion.VERSION;
+    // The start of every plan key: a codec built with another release of
+    // Blackbird is not found. Jackson components are released together.
+    static final String KEY_START = "blackbird=" + PackageVersion.VERSION;
 
     private StaticLinkage() {}
 

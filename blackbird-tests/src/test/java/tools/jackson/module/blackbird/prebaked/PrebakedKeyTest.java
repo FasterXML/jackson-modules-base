@@ -7,24 +7,14 @@ import java.lang.classfile.attribute.RecordComponentInfo;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.invoke.MethodType;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.net.URLClassLoader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -54,8 +44,7 @@ import static tools.jackson.module.blackbird.testutil.Outcomes.attempt;
 /**
  * A codec class name stands for exactly one plan: plans that differ in a
  * member or a record component name never share a name, whatever characters
- * those names (legal in class files, not in Java source) contain; and
- * plans of Blackbird builds whose internal API differs never share one.
+ * those names (legal in class files, not in Java source) contain.
  */
 public class PrebakedKeyTest
 {
@@ -251,11 +240,8 @@ public class PrebakedKeyTest
                         .aconst_null().areturn());
     }
 
-    // Every key starts with the versions of Blackbird, jackson-core and
-    // jackson-databind, and with StaticLinkage.INTERNAL_API, which must match
-    // the internal API, or a codec of a build with another one would be used.
     @Test
-    public void keyCarriesTheInternalApi() throws Exception {
+    public void keyCarriesTheVersion() throws Exception {
         List<String> keys = new ArrayList<>();
         StaticCodecs recording = plan -> {
             keys.add(plan.key());
@@ -271,47 +257,9 @@ public class PrebakedKeyTest
             }
         }).build();
         m.writeValueAsString(m.readValue("{\"n\":1}", GenerateModels.Good.class));
-        String api = internalApi();
         assertEquals(2, keys.size(), keys.toString());
         for (String key : keys) {
-            assertTrue(key.startsWith("blackbird=" + PackageVersion.VERSION + "/" + api
-                    + "|core=" + tools.jackson.core.json.PackageVersion.VERSION
-                    + "|databind=" + tools.jackson.databind.cfg.PackageVersion.VERSION + "|"),
-                    "StaticLinkage.INTERNAL_API must be " + api + ": " + key);
-        }
-    }
-
-    // A digest of the members of Blackbird's internal classes that a codec
-    // class (in another package) can link, as the JVM resolves them: those
-    // of StaticCodecs.NAMED, the classes the identity check covers.
-    static String internalApi() throws Exception {
-        TreeSet<String> lines = new TreeSet<>();
-        for (Class<?> c : StaticCodecs.NAMED) {
-            if (!c.getPackageName().equals("tools.jackson.module.blackbird.internal")) {
-                continue;
-            }
-            lines.add(c.getName() + " extends " + c.getSuperclass().getName());
-            for (Field f : c.getDeclaredFields()) {
-                member(lines, c, f.getModifiers(), f.getName(), f.getType().descriptorString());
-            }
-            for (Method x : c.getDeclaredMethods()) {
-                member(lines, c, x.getModifiers(), x.getName(),
-                        MethodType.methodType(x.getReturnType(), x.getParameterTypes()).descriptorString());
-            }
-            for (Constructor<?> x : c.getDeclaredConstructors()) {
-                member(lines, c, x.getModifiers(), "<init>",
-                        MethodType.methodType(void.class, x.getParameterTypes()).descriptorString());
-            }
-        }
-        byte[] digest = MessageDigest.getInstance("SHA-256")
-                .digest(String.join("\n", lines).getBytes(StandardCharsets.UTF_8));
-        return HexFormat.of().formatHex(digest, 0, 8);
-    }
-
-    private static void member(Set<String> lines, Class<?> c, int mod, String name, String desc) {
-        if (Modifier.isPublic(mod) || Modifier.isProtected(mod)) {
-            lines.add(c.getName() + " " + Modifier.toString(mod
-                    & (Modifier.PUBLIC | Modifier.PROTECTED | Modifier.STATIC)) + " " + name + desc);
+            assertTrue(key.startsWith("blackbird=" + PackageVersion.VERSION + "|"), key);
         }
     }
 }
