@@ -89,8 +89,9 @@ public final class PrebakedCodecs
             throw new StaticCodecs.StrictModeException("No usable prebaked "
                     + plan.direction() + " codec " + plan.className() + " for "
                     + plan.beanClass().getName() + ". Give the type to @PrebakeCodecs or"
-                    + " PrebakedCodecGenerator, with a mapper of the same configuration, and"
-                    + " ship the codec with the bean.", failure);
+                    + " PrebakedCodecGenerator, with a mapper of the same configuration and"
+                    + " the same division of classes among class loaders, and ship the codec with"
+                    + " the bean.", failure);
         }
         return codec;
     }

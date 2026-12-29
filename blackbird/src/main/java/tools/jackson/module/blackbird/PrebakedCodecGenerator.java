@@ -50,13 +50,13 @@ public final class PrebakedCodecGenerator
     public static final class Result
     {
         private final Map<String, byte[]> _files;
-        private final Set<String> _classNames;
+        private final Map<String, String> _codecOwners;
         private final List<Unaccelerated> _unaccelerated;
 
-        private Result(Map<String, byte[]> files, Set<String> classNames,
+        private Result(Map<String, byte[]> files, Map<String, String> codecOwners,
                 List<Unaccelerated> unaccelerated) {
             _files = Collections.unmodifiableMap(files);
-            _classNames = Collections.unmodifiableSet(classNames);
+            _codecOwners = Collections.unmodifiableMap(new TreeMap<>(codecOwners));
             _unaccelerated = List.copyOf(unaccelerated);
         }
 
@@ -86,7 +86,17 @@ public final class PrebakedCodecGenerator
          * as it is, register each for reflective instantiation.
          */
         public Set<String> classNames() {
-            return _classNames;
+            return _codecOwners.keySet();
+        }
+
+        /**
+         * The name of the class that each codec class belongs to, by the name of
+         * the codec class: the bean class, or the builder class for the reader of
+         * a bean with a builder. With more than one class loader, define each
+         * codec class in the loader that defines its owner.
+         */
+        public Map<String, String> codecOwners() {
+            return _codecOwners;
         }
 
         /** What stays stock. */
@@ -132,9 +142,12 @@ public final class PrebakedCodecGenerator
      * Generates the codecs of the given types as a copy of {@code mapper} (with
      * Blackbird in place of any registered BlackbirdModule) resolves them, and
      * of the declared property types their serializers reach. Values of other
-     * run-time types must be given as types. A reached type nested more than
-     * 8 levels deep is not walked, and a root's walk stops past 10,000 types.
-     * The files do not depend on the order of the types.
+     * run-time types must be given as types. The walk has a limit on the depth
+     * of a reached type and on the number of types, and
+     * {@link Result#unaccelerated()} reports what it left out. The files do not
+     * depend on the order of the types. Load the types with class loaders that
+     * divide the classes as those of the application do: a property inherited
+     * from a class of another loader changes the codec.
      *<p>
      * A type that fails to resolve costs only its own codecs, and is reported
      * in {@link Result#unaccelerated()} like everything else that stays stock.
@@ -395,7 +408,8 @@ public final class PrebakedCodecGenerator
     private static final class Definer implements StaticCodecs
     {
         private final Module _only;
-        final Set<String> _defined = new HashSet<>();
+        // The name of the bean class, by that of its codec class.
+        final Map<String, String> _defined = new TreeMap<>();
         final Map<String, byte[]> _files = new TreeMap<>();
         // The given type that resolves now.
         private Type _root;
@@ -414,7 +428,7 @@ public final class PrebakedCodecGenerator
 
         @Override
         public synchronized Object codec(Plan plan) throws ReflectiveOperationException {
-            if (_defined.contains(plan.className())) {
+            if (_defined.containsKey(plan.className())) {
                 return null;
             }
             Module module = plan.beanClass().getModule();
@@ -434,7 +448,7 @@ public final class PrebakedCodecGenerator
                 drop(plan.direction(), plan.beanClass(),
                         "its class loader resolves a class it links to another class");
             } else {
-                _defined.add(plan.className());
+                _defined.put(plan.className(), plan.beanClass().getName());
                 _files.put(plan.className().replace('.', '/') + ".class", emitted.bytes());
                 for (String property : emitted.leftToStock()) {
                     stockProperty(plan.beanClass(), plan.direction(), property,
@@ -494,9 +508,8 @@ public final class PrebakedCodecGenerator
             _tooDeep.forEach((type, root) -> report(root, Direction.SERIALIZER, type, null,
                     "nested deeper than " + MAX_WALK_DEPTH
                             + " levels: give it as a type to walk it", false));
-            Set<String> classNames = new TreeSet<>(_defined);
-            return new Result(PrebakedFiles.complete(_files, classNames, List.of()), classNames,
-                    _unaccelerated);
+            return new Result(PrebakedFiles.complete(_files, _defined.keySet(), List.of()),
+                    _defined, _unaccelerated);
         }
     }
 

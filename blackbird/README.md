@@ -149,6 +149,11 @@ compiler, gets the mapper, and writes the codecs next to the compiled classes.
 Thus the class must not need the running application, and it must not start
 threads or open connections.
 
+Blackbird writes the codecs only when the compiler compiles this class. If your
+build recompiles only the changed files, compile this class again when one of
+its types changes, or run the generator as a build step. A bean that changed
+does not use its earlier codec.
+
 A codec that cannot be generated gives a compiler warning. With
 `@PrebakeCodecs(value = ..., strict = true)`, the compilation fails.
 
@@ -200,7 +205,9 @@ application reads or writes, such as a subtype of a polymorphic property.
 #### Where to put the classes
 
 Each codec is in the package of its bean. Put its class file with the classes
-of the bean, so that the same class loader defines both.
+of the bean, so that the same class loader defines both. If the application has
+more than one class loader, `result.codecOwners()` gives the class that each
+codec belongs to.
 
 - A class of the JDK gets no codec, because an application cannot add a class
   to its package.
@@ -263,7 +270,10 @@ ordinary class and must obey the access rules of Java:
 - A bean with an inaccessible property-based creator and a builder with an
   inaccessible build method keep the stock deserializer.
 - A property that the bean inherits from a class of another class loader stays
-  stock.
+  stock. The generator must load the bean and that class with different class
+  loaders too, or the application does not find the codecs of the bean.
+- An OSGi bundle cannot load a codec, because Blackbird does not export the
+  package of its base class.
 - A hidden class gets no codec.
 
 ### Strict mode

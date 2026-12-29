@@ -85,6 +85,10 @@ public class PrebakedLookupsTest
         public void setV(int v) { this.v = v; }
     }
 
+    public static class Holder {
+        public Leaf leaf;
+    }
+
     public static class Base {
         public int x;
     }
@@ -421,6 +425,63 @@ public class PrebakedLookupsTest
             assertSame(Base.class, Prebake.in(beans, Bean.class).getSuperclass());
             assertEquals(USED, use(Prebake.in(beans, Bean.class), BEAN));
         }
+    }
+
+    // Generated with the superclass in the bean's own loader: another plan.
+    @Test
+    public void superclassOfAnotherLoaderOnlyAtRunTime() throws Exception {
+        bake(Bean.class);
+        copy(Bean.class);
+        try (ChildFirstLoader beans = new ChildFirstLoader("beans",
+                PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+            assertSame(Base.class, Prebake.in(beans, Bean.class).getSuperclass());
+            assertEquals(STOCK, use(Prebake.in(beans, Bean.class), BEAN));
+        }
+    }
+
+    // Holder in the loader of an application and its property type in the
+    // parent loader: the owners tell where to define each codec.
+    @Test
+    public void codecsPlacedByOwner() throws Exception {
+        Path app = Files.createDirectory(dir.resolve("app"));
+        Path parent = Files.createDirectory(dir.resolve("parent"));
+        PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(
+                JsonMapper.builder().build(), List.of(Holder.class));
+        assertEquals(r.classNames(), r.codecOwners().keySet());
+        assertEquals(Set.of(Holder.class.getName(), Leaf.class.getName()),
+                Set.copyOf(r.codecOwners().values()));
+        for (Map.Entry<String, String> codec : r.codecOwners().entrySet()) {
+            Path to = codec.getValue().equals(Holder.class.getName()) ? app : parent;
+            String path = codec.getKey().replace('.', '/') + ".class";
+            Files.createDirectories(to.resolve(path).getParent());
+            Files.write(to.resolve(path), r.files().get(path));
+        }
+        for (Class<?> c : List.of(Holder.class, Leaf.class)) {
+            copy(c);
+            Path file = Path.of(c.getName().replace('.', '/') + ".class");
+            Files.move(dir.resolve(file), ((c == Holder.class) ? app : parent).resolve(file));
+        }
+        try (ChildFirstLoader p = new ChildFirstLoader("parent",
+                        PrebakedLookupsTest.class.getClassLoader(), parent.toUri().toURL());
+                ChildFirstLoader a = new ChildFirstLoader("app", p, app.toUri().toURL())) {
+            Class<?> holder = Prebake.in(a, Holder.class);
+            assertSame(p, Prebake.in(a, Leaf.class).getClassLoader());
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
+            String json = "{\"leaf\":{\"v\":3}}";
+            assertEquals(json, mapper.writeValueAsString(mapper.readValue(json, holder)));
+            List<Lookup> lookups = module.prebakedCodecs().lookups();
+            assertEquals(4, lookups.size(), lookups.toString());
+            assertTrue(lookups.stream().allMatch(Lookup::found), lookups.toString());
+        }
+    }
+
+    @Test
+    public void ownerOfABuilderBasedReader() throws Exception {
+        PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(
+                JsonMapper.builder().build(), List.of(Built.class));
+        assertEquals(Set.of(Built.class.getName(), BuiltBuilder.class.getName()),
+                Set.copyOf(r.codecOwners().values()));
     }
 
     @Test
