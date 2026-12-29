@@ -380,7 +380,7 @@ the same databind.
 | 1000 beans, 8 `int` properties, write       |   1.14x |        1.59x |
 | 1000 beans, 5 properties, read              |   1.06x |        1.20x |
 | 1000 beans, 5 properties, write             |   1.01x |        1.22x |
-| Same beans through a `@JsonCreator`, read   |   1.26x |        1.33x |
+| Same beans through a `@JsonCreator`, read   |   1.26x |        1.32x |
 | 40-property bean, read                      |   1.06x |        1.36x |
 | 40-property bean, write                     |   1.25x |        1.72x |
 | 200-property bean, read                     |   1.04x |        0.99x |
