@@ -99,6 +99,14 @@ public interface StaticCodecs
         return true;
     }
 
+    /**
+     * Whether to plan as if one class loader defined every class outside the
+     * platform, as in a packaged application, whatever loaders define them here.
+     */
+    default boolean oneLoader() {
+        return false;
+    }
+
     /** The bean's writer, or null: the bean stays stock. */
     default ValueSerializer<Object> writer(Class<?> beanClass, List<GenWProp> props,
             BeanSerializerBase fallback, ViewStrategy views, boolean includeByDefault,

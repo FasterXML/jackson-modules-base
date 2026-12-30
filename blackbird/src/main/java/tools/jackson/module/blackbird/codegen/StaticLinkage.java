@@ -97,19 +97,20 @@ public final class StaticLinkage
     }
 
     // These checks read reflection data databind already resolved (no class
-    // loads); the factories' tryGenerate catches what they throw.
+    // loads); the factories' tryGenerate catches what they throw. oneLoader: see
+    // StaticCodecs.oneLoader().
 
     /** A no-argument getter (or build method) call, or null. */
-    public static Link getter(Method getter, Class<?> owner) {
-        if (getter.getParameterCount() != 0 || !accessible(getter, owner)) {
+    public static Link getter(Method getter, Class<?> owner, boolean oneLoader) {
+        if (getter.getParameterCount() != 0 || !accessible(getter, owner, oneLoader)) {
             return null;
         }
         return invoke(getter);
     }
 
     /** An instance field read, or null. */
-    public static Link fieldGet(Field field, Class<?> owner) {
-        if (!accessible(field, owner)) {
+    public static Link fieldGet(Field field, Class<?> owner, boolean oneLoader) {
+        if (!accessible(field, owner, oneLoader)) {
             return null;
         }
         return new Link(Link.Op.GET_FIELD, describe(field.getDeclaringClass()), false,
@@ -120,18 +121,18 @@ public final class StaticLinkage
      * A one-argument setter call, or null. A reference argument is cast to
      * the parameter type, so that type must be nameable too.
      */
-    public static Link setter(Method setter, Class<?> owner) {
-        if (setter.getParameterCount() != 1 || !accessible(setter, owner)
-                || !canName(setter.getParameterTypes()[0], owner)) {
+    public static Link setter(Method setter, Class<?> owner, boolean oneLoader) {
+        if (setter.getParameterCount() != 1 || !accessible(setter, owner, oneLoader)
+                || !canName(setter.getParameterTypes()[0], owner, oneLoader)) {
             return null;
         }
         return invoke(setter);
     }
 
     /** A non-final instance field write, or null. */
-    public static Link fieldPut(Field field, Class<?> owner) {
-        if (Modifier.isFinal(field.getModifiers()) || !accessible(field, owner)
-                || !canName(field.getType(), owner)) {
+    public static Link fieldPut(Field field, Class<?> owner, boolean oneLoader) {
+        if (Modifier.isFinal(field.getModifiers()) || !accessible(field, owner, oneLoader)
+                || !canName(field.getType(), owner, oneLoader)) {
             return null;
         }
         return new Link(Link.Op.PUT_FIELD, describe(field.getDeclaringClass()), false,
@@ -139,9 +140,9 @@ public final class StaticLinkage
     }
 
     /** A non-private constructor of the concrete owner itself; arguments are cast to its types. */
-    public static Link constructor(Constructor<?> ctor, Class<?> owner) {
+    public static Link constructor(Constructor<?> ctor, Class<?> owner, boolean oneLoader) {
         if (Modifier.isAbstract(owner.getModifiers()) || owner.isInterface()
-                || !creates(ctor, owner)) {
+                || !creates(ctor, owner, oneLoader)) {
             return null;
         }
         return new Link(Link.Op.NEW, describe(owner), false, "<init>",
@@ -149,21 +150,21 @@ public final class StaticLinkage
     }
 
     /** A non-private static factory method of the owner itself; arguments are cast to its types. */
-    public static Link factory(Method factory, Class<?> owner) {
-        if (!Modifier.isStatic(factory.getModifiers()) || !creates(factory, owner)) {
+    public static Link factory(Method factory, Class<?> owner, boolean oneLoader) {
+        if (!Modifier.isStatic(factory.getModifiers()) || !creates(factory, owner, oneLoader)) {
             return null;
         }
         return new Link(Link.Op.INVOKE_STATIC, describe(owner), owner.isInterface(),
                 factory.getName(), methodType(factory.getReturnType(), factory), null, factory);
     }
 
-    private static boolean creates(Executable creator, Class<?> owner) {
+    private static boolean creates(Executable creator, Class<?> owner, boolean oneLoader) {
         if (creator.getDeclaringClass() != owner || Modifier.isPrivate(creator.getModifiers())
-                || !canName(owner, owner) || !MemberHandles.openToDatabind(creator)) {
+                || !canName(owner, owner, oneLoader) || !MemberHandles.openToDatabind(creator)) {
             return false;
         }
         for (Class<?> p : creator.getParameterTypes()) {
-            if (!canName(p, owner)) {
+            if (!canName(p, owner, oneLoader)) {
                 return false;
             }
         }
@@ -176,10 +177,12 @@ public final class StaticLinkage
      * a member declared in that loader, and for one of the platform. For a
      * member inherited from a class of another loader, the answer could need
      * a class load that the stock property never does, so it is false.
+     * With {@code oneLoader}, it is assumed.
      */
-    public static boolean sharesTypes(Link link, Class<?> owner) {
+    public static boolean sharesTypes(Link link, Class<?> owner, boolean oneLoader) {
         Class<?> declaring = link.member().getDeclaringClass();
-        return declaring.getClassLoader() == owner.getClassLoader() || ofPlatform(declaring);
+        return oneLoader || declaring.getClassLoader() == owner.getClassLoader()
+                || ofPlatform(declaring);
     }
 
     /** Whether no codec can be in the class's package, as a class of the JDK. */
@@ -191,7 +194,7 @@ public final class StaticLinkage
     // Whether a class beside owner can name type in an access-checked
     // symbolic reference (owner, checkcast, new). To the JVM, a private or
     // protected member class is a package-private or public one.
-    private static boolean canName(Class<?> type, Class<?> owner) {
+    private static boolean canName(Class<?> type, Class<?> owner, boolean oneLoader) {
         Class<?> c = type;
         while (c.isArray()) {
             c = c.getComponentType();
@@ -199,13 +202,14 @@ public final class StaticLinkage
         if (c.isPrimitive()) {
             return true;
         }
-        return !c.isHidden() && (samePackage(c, owner) || (Modifier.isPublic(c.getModifiers())
+        return !c.isHidden() && (samePackage(c, owner, oneLoader)
+                || (Modifier.isPublic(c.getModifiers())
                 && owner.getModule().canRead(c.getModule())
                 && c.getModule().isExported(c.getPackageName(), owner.getModule())));
     }
 
-    private static boolean samePackage(Class<?> a, Class<?> b) {
-        return a.getClassLoader() == b.getClassLoader()
+    private static boolean samePackage(Class<?> a, Class<?> b, boolean oneLoader) {
+        return (oneLoader || a.getClassLoader() == b.getClassLoader())
                 && a.getPackageName().equals(b.getPackageName());
     }
 
@@ -249,10 +253,11 @@ public final class StaticLinkage
 
     // owner (the bean or builder class) is only checked to inherit the
     // member; the instruction names the declaring class (see Link).
-    private static boolean accessible(Member m, Class<?> owner) {
+    private static boolean accessible(Member m, Class<?> owner, boolean oneLoader) {
         Class<?> declaring = m.getDeclaringClass();
         return !Modifier.isStatic(m.getModifiers()) && declaring.isAssignableFrom(owner)
-                && canName(declaring, owner) && MemberHandles.openToDatabind(m) && (samePackage(declaring, owner)
+                && canName(declaring, owner, oneLoader) && MemberHandles.openToDatabind(m)
+                && (samePackage(declaring, owner, oneLoader)
                         ? !Modifier.isPrivate(m.getModifiers())
                         : Modifier.isPublic(m.getModifiers()));
     }

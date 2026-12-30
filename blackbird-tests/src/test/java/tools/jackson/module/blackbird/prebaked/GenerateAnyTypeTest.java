@@ -357,6 +357,20 @@ public class GenerateAnyTypeTest
         assertTrue(r.unaccelerated().stream().anyMatch(u -> u.root() == bad && u.isFailure()));
     }
 
+    @Test
+    public void typeWithoutADescription() {
+        Type bad = new Type() {
+            @Override
+            public String toString() {
+                return null;
+            }
+        };
+        PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(
+                JsonMapper.builder().build(), List.of(bad, Reached.class));
+        assertEquals(List.of(Reached.class.getName(), Reached.class.getName()), Prebake.beans(r));
+        assertEquals(2, r.unaccelerated().size(), r.unaccelerated().toString());
+    }
+
     public static final class Viewed {
         public int v;
     }

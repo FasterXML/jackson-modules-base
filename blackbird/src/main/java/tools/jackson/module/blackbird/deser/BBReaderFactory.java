@@ -204,7 +204,8 @@ final class BBReaderFactory
                         instanceof AnnotatedConstructor ac) {
             if (staticCodecs.linksStatically()) {
                 // STATIC: new + invokespecial, when linkable.
-                Link ctor = StaticLinkage.constructor(ac.getAnnotated(), beanClass);
+                Link ctor = StaticLinkage.constructor(ac.getAnnotated(), beanClass,
+                        staticCodecs.oneLoader());
                 if (ctor != null) {
                     construction = new Construction(Mode.CONSTRUCTOR, null, null, ctor);
                 } else {
@@ -247,7 +248,7 @@ final class BBReaderFactory
         if (staticCodecs.linksStatically()) {
             // STATIC: a direct call, or HIDDEN's gate on an access failure.
             // databind builds no builder for a primitive value type (no boxing).
-            Link buildLink = StaticLinkage.getter(build, builderClass);
+            Link buildLink = StaticLinkage.getter(build, builderClass, staticCodecs.oneLoader());
             if (buildLink == null || build.getReturnType().isPrimitive()) {
                 return gate(staticCodecs, builderClass, "build method access");
             }
@@ -289,7 +290,8 @@ final class BBReaderFactory
             if (prop.getMetadata().getMergeInfo() != null) {
                 return gate(staticCodecs, beanClass, "merge prop " + prop.getName());
             }
-            props.add(staticCodecs.linksStatically() ? classifyStatic(prop, beanClass, builderClass)
+            props.add(staticCodecs.linksStatically() ? classifyStatic(prop, beanClass, builderClass,
+                            staticCodecs.oneLoader())
                     : builderClass == null ? classify(prop)
                     : classifyBuilder(prop, builderClass));
         }
@@ -408,8 +410,9 @@ final class BBReaderFactory
         if (staticCodecs.linksStatically()) {
             // STATIC: a direct call, or HIDDEN's gate on an access failure.
             Link link = (executable instanceof Constructor<?> ctor)
-                    ? StaticLinkage.constructor(ctor, beanClass)
-                    : StaticLinkage.factory((Method) executable, beanClass);
+                    ? StaticLinkage.constructor(ctor, beanClass, staticCodecs.oneLoader())
+                    : StaticLinkage.factory((Method) executable, beanClass,
+                            staticCodecs.oneLoader());
             if (link == null) {
                 return gate(staticCodecs, beanClass, "creator access");
             }
@@ -580,7 +583,7 @@ final class BBReaderFactory
     // the store must be linkable (StaticLinkage) instead of unreflectable. As
     // in HIDDEN, an unusable setter does not fall back to the field.
     private static GenProp classifyStatic(SettableBeanProperty prop, Class<?> beanClass,
-            Class<?> builderClass) {
+            Class<?> builderClass, boolean oneLoader) {
         String unsupported = unsupported(prop);
         if (unsupported != null) {
             return stock(prop, unsupported);
@@ -591,12 +594,12 @@ final class BBReaderFactory
         if (setter == null && (field == null || Modifier.isFinal(field.getModifiers()))) {
             return stock(prop, NO_STORE);
         }
-        Link link = (setter != null) ? StaticLinkage.setter(setter, beanClass)
-                : (field != null) ? StaticLinkage.fieldPut(field, beanClass) : null;
+        Link link = (setter != null) ? StaticLinkage.setter(setter, beanClass, oneLoader)
+                : (field != null) ? StaticLinkage.fieldPut(field, beanClass, oneLoader) : null;
         if (link == null) {
             return stock(prop, NO_ACCESS);
         }
-        if (!StaticLinkage.sharesTypes(link, beanClass)) {
+        if (!StaticLinkage.sharesTypes(link, beanClass, oneLoader)) {
             return stock(prop, StaticCodecs.OTHER_LOADER);
         }
         if (builderClass != null && setter.getReturnType() != void.class

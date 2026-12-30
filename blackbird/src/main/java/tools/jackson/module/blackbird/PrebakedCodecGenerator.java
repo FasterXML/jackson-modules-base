@@ -99,7 +99,11 @@ public final class PrebakedCodecGenerator
             return _codecOwners;
         }
 
-        /** What stays stock. */
+        /**
+         * What stays stock. An entry can be true only for an application whose
+         * class loaders divide the types as here, or, where its reason says so,
+         * for one with one class loader.
+         */
         public List<Unaccelerated> unaccelerated() {
             return _unaccelerated;
         }
@@ -145,9 +149,13 @@ public final class PrebakedCodecGenerator
      * run-time types must be given as types. The walk has a limit on the depth
      * of a reached type and on the number of types, and
      * {@link Result#unaccelerated()} reports what it left out. The files do not
-     * depend on the order of the types. Load the types with class loaders that
-     * divide the classes as those of the application do: a property inherited
-     * from a class of another loader changes the codec.
+     * depend on the order of the types.
+     *<p>
+     * A property inherited from a class of another class loader changes the
+     * codec. The result has the codecs for an application whose class loaders
+     * divide the types as here, and those for an application that loads all its
+     * classes with one, if the loaders here agree on the classes that a codec
+     * links. Another division can give a codec that the result does not have.
      *<p>
      * A type that fails to resolve costs only its own codecs, and is reported
      * in {@link Result#unaccelerated()} like everything else that stays stock.
@@ -171,8 +179,19 @@ public final class PrebakedCodecGenerator
                     ClassFileEmitters.initFailure());
         }
         Definer definer = new Definer(only);
-        ObjectMapper copy = copyWith(new PrebakedBlackbirdModule(definer), mapper);
         Set<JavaType> walked = new HashSet<>();
+        resolve(mapper, types, definer, walked);
+        // Most plans are the same again, and so are their class names.
+        definer.planForOneLoader(true);
+        resolve(mapper, types, definer, walked);
+        definer.planForOneLoader(false);
+        return definer.result(walked);
+    }
+
+    // Plans the codecs on a new copy of the mapper: a copy resolves a type once.
+    private static void resolve(ObjectMapper mapper, Collection<? extends Type> types,
+            Definer definer, Set<JavaType> walked) {
+        ObjectMapper copy = copyWith(new PrebakedBlackbirdModule(definer), mapper);
         for (Type type : types) {
             definer.root(type);
             // Each side alone: one that fails costs only its own codecs.
@@ -193,7 +212,6 @@ public final class PrebakedCodecGenerator
                 }
             }
         }
-        return definer.result(walked);
     }
 
     // In the position of the Blackbird module in effect: the modifiers of other
@@ -415,8 +433,10 @@ public final class PrebakedCodecGenerator
         private Type _root;
         private final List<Unaccelerated> _unaccelerated = new ArrayList<>();
         private final Set<List<Object>> _reported = new HashSet<>();
+        private final Set<List<Object>> _failed = new HashSet<>();
         // The types that a walk did not enter for their depth, with the root of the first.
         private final Map<JavaType, Type> _tooDeep = new LinkedHashMap<>();
+        private boolean _oneLoader;
 
         Definer(Module only) {
             _only = only;
@@ -424,6 +444,15 @@ public final class PrebakedCodecGenerator
 
         synchronized void root(Type root) {
             _root = root;
+        }
+
+        synchronized void planForOneLoader(boolean oneLoader) {
+            _oneLoader = oneLoader;
+        }
+
+        @Override
+        public synchronized boolean oneLoader() {
+            return _oneLoader;
         }
 
         @Override
@@ -443,10 +472,15 @@ public final class PrebakedCodecGenerator
                 drop(plan.direction(), plan.beanClass(), "hidden class");
             } else if ((emitted = ClassFileEmitters.emit(plan)) == null) {
                 drop(plan.direction(), plan.beanClass(), "a method over the size limit");
-            } else if (plan.instantiate(new CodecLoader(plan.beanClass().getClassLoader())
-                    .define(plan.className(), emitted.bytes())) == null) {
-                drop(plan.direction(), plan.beanClass(),
-                        "its class loader resolves a class it links to another class");
+            } else if (!works(plan, emitted.bytes())) {
+                String reason =
+                        "its class loader does not resolve each class it links to the same class";
+                if (!_oneLoader) {
+                    drop(plan.direction(), plan.beanClass(), reason);
+                } else if (!failedBefore(plan.direction(), plan.beanClass())) {
+                    // Not a failure: these loaders cannot show whether it works.
+                    gated(plan.beanClass(), plan.direction(), reason);
+                }
             } else {
                 _defined.put(plan.className(), plan.beanClass().getName());
                 _files.put(plan.className().replace('.', '/') + ".class", emitted.bytes());
@@ -456,6 +490,18 @@ public final class PrebakedCodecGenerator
                 }
             }
             return null;
+        }
+
+        private boolean works(Plan plan, byte[] bytes) throws ReflectiveOperationException {
+            try {
+                return plan.instantiate(new CodecLoader(plan.beanClass().getClassLoader())
+                        .define(plan.className(), bytes)) != null;
+            } catch (ClassNotFoundException e) {
+                if (_oneLoader) {
+                    return false;
+                }
+                throw e;
+            }
         }
 
         // A failure is reported, and the types after it still get their codecs.
@@ -486,18 +532,34 @@ public final class PrebakedCodecGenerator
 
         // bean is a type or a text, why a reason or a failure.
         synchronized void drop(Direction direction, Object bean, Object why) {
+            if (failedBefore(direction, bean)) {
+                return;
+            }
+            if (!_oneLoader) {
+                _failed.add(key(direction, bean));
+            }
             report(_root, direction, bean, null,
                     (why instanceof Throwable) ? "failed: " + describe(why) : (String) why, true);
+        }
+
+        // Reported for the loaders here already: the plan for one loader adds
+        // nothing, and to describe the failure again can run user code.
+        private boolean failedBefore(Direction direction, Object bean) {
+            return _oneLoader && _failed.contains(key(direction, bean));
+        }
+
+        // A type that is not a class counts by name (or null): its hashCode() can be user code.
+        private static List<Object> key(Direction direction, Object bean) {
+            return Arrays.asList(direction, (bean instanceof Class) ? bean : describe(bean));
         }
 
         private void report(Type root, Direction direction, Object bean, String property,
                 String reason, boolean failure) {
             String typeName = describe(bean);
-            // A type that is not a class counts by name: its hashCode() can be user code.
-            if (_reported.add(Arrays.asList(direction, (bean instanceof Class) ? bean : typeName,
-                    property, reason, failure))) {
-                _unaccelerated.add(new Unaccelerated(root, typeName, direction, property, reason,
-                        failure));
+            if (_reported.add(Arrays.asList(key(direction, bean), property, reason, failure))) {
+                _unaccelerated.add(new Unaccelerated(root, typeName, direction, property,
+                        _oneLoader ? reason + " (in an application with one class loader)"
+                                : reason, failure));
             }
         }
 

@@ -252,7 +252,10 @@ use this module, and exclude the service provider that uses that API:
 `result.unaccelerated()` lists each type and each property that the generator
 met and that no codec accelerates, with the reason. `isFailure()` tells a
 failure from a type or property that Blackbird does not support. The compiler
-shows the first as a warning and the second as a note.
+shows the first as a warning and the second as a note. If the generator has more
+than one class loader, an entry can apply only to an application with the same
+loaders. A reason that names an application with one class loader applies only
+to that application.
 
 The list does not contain a type that the generator did not meet, or a stack
 overflow in the generation of a deeply nested type. To find a type that is
@@ -270,8 +273,10 @@ ordinary class and must obey the access rules of Java:
 - A bean with an inaccessible property-based creator and a builder with an
   inaccessible build method keep the stock deserializer.
 - A property that the bean inherits from a class of another class loader stays
-  stock. The generator must load the bean and that class with different class
-  loaders too, or the application does not find the codecs of the bean.
+  stock. The generator makes codecs for an application whose class loaders
+  divide the classes as those of the generator do, and for an application that
+  loads all its classes with one. With another division, the application does
+  not find the codecs of the bean.
 - An OSGi bundle cannot load a codec, because Blackbird does not export the
   package of its base class.
 - A hidden class gets no codec.

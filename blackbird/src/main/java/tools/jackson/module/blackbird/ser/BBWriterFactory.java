@@ -149,7 +149,8 @@ final class BBWriterFactory
         List<GenWProp> props = new ArrayList<>();
         for (Iterator<PropertyWriter> it = delegate.properties(); it.hasNext(); ) {
             PropertyWriter writer = it.next();
-            props.add(classify(writer, staticCodecs.linksStatically() ? beanClass : null));
+            props.add(classify(writer, staticCodecs.linksStatically() ? beanClass : null,
+                    staticCodecs.oneLoader()));
         }
         if (props.isEmpty()) {
             return gate(staticCodecs, delegate.handledType(), "no props");
@@ -243,7 +244,8 @@ final class BBWriterFactory
     // null itself, or nothing when nulls are suppressed).
     // beanClass: STATIC linkage, which links the member (StaticLinkage)
     // instead of unreflecting it; null for a writer generated at run time.
-    private static GenWProp classify(PropertyWriter writer, Class<?> beanClass) {
+    private static GenWProp classify(PropertyWriter writer, Class<?> beanClass,
+            boolean oneLoader) {
         if (writer.getClass() != BeanPropertyWriter.class) {
             return stock(writer, writer.getClass().getName());
         }
@@ -269,7 +271,7 @@ final class BBWriterFactory
                 if (beanClass == null) {
                     handle = MemberHandles.getter(getter);
                 } else {
-                    link = StaticLinkage.getter(getter, beanClass);
+                    link = StaticLinkage.getter(getter, beanClass, oneLoader);
                 }
             } else if (bpw.getMember() instanceof AnnotatedField af
                     && af.getAnnotated() != null
@@ -279,7 +281,7 @@ final class BBWriterFactory
                 if (beanClass == null) {
                     handle = MemberHandles.fieldGetter(field);
                 } else {
-                    link = StaticLinkage.fieldGet(field, beanClass);
+                    link = StaticLinkage.fieldGet(field, beanClass, oneLoader);
                 }
             } else {
                 return stock(writer, NO_ACCESS);
@@ -290,7 +292,7 @@ final class BBWriterFactory
         if (beanClass != null && link == null) {
             return stock(writer, NO_ACCESS);
         }
-        if (beanClass != null && !StaticLinkage.sharesTypes(link, beanClass)) {
+        if (beanClass != null && !StaticLinkage.sharesTypes(link, beanClass, oneLoader)) {
             return stock(writer, StaticCodecs.OTHER_LOADER);
         }
         // Stock skips a null value only when the property has no null serializer.

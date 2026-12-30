@@ -143,6 +143,24 @@ public class PrebakedLookupsTest
 
     public static class KidGetterBean extends KidGetterBase { }
 
+    public static class PackageBase {
+        @JsonProperty int x;
+    }
+
+    public static class PackageBean extends PackageBase {
+        public int y;
+    }
+
+    enum PackageEnum { A }
+
+    // Only the type of its setter is of another loader.
+    public static class EnumBean {
+        private PackageEnum e;
+
+        public String getE() { return e.name(); }
+        public void setE(PackageEnum e) { this.e = e; }
+    }
+
     private static final String BEAN = "{\"y\":5,\"x\":7}";
     private static final String GOOD = "{\"n\":3}";
 
@@ -427,6 +445,49 @@ public class PrebakedLookupsTest
         }
     }
 
+    // Generated like that, and the application has one loader for both, as a
+    // packaged one can: other codecs, that link the inherited property.
+    @Test
+    public void superclassOfAnotherLoaderOnlyAtBuildTime() throws Exception {
+        for (Class<?> type : List.of(Bean.class, PackageBean.class)) {
+            copy(type);
+            PrebakedCodecGenerator.Result r;
+            try (ChildFirstLoader build = new ChildFirstLoader("build",
+                    PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+                r = Prebake.write(dir, JsonMapper.builder().build(),
+                        List.of(Prebake.in(build, type)));
+            }
+            assertEquals(4, r.classNames().size(), r.classNames().toString());
+            assertEquals(Set.of(type.getName()), Set.copyOf(r.codecOwners().values()));
+            // Of the reader and the writer, for the loaders of the build alone.
+            assertEquals(List.of("x", "x"), r.unaccelerated().stream()
+                    .map(PrebakedCodecGenerator.Unaccelerated::propertyName).toList(),
+                    r.unaccelerated().toString());
+            try (ChildFirstLoader beans = Prebake.owner(dir)) {
+                Class<?> bean = Prebake.in(beans, type);
+                assertSame(beans, bean.getSuperclass().getClassLoader());
+                assertEquals(USED, use(bean, BEAN));
+            }
+            try (ChildFirstLoader beans = new ChildFirstLoader("beans",
+                    PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+                assertEquals(USED, use(Prebake.in(beans, type), BEAN));
+            }
+        }
+    }
+
+    @Test
+    public void setterTypeOfAnotherLoaderOnlyAtBuildTime() throws Exception {
+        copy(EnumBean.class);
+        try (ChildFirstLoader build = new ChildFirstLoader("build",
+                PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+            Prebake.write(dir, JsonMapper.builder().build(),
+                    List.of(Prebake.in(build, EnumBean.class)));
+        }
+        try (ChildFirstLoader beans = Prebake.owner(dir)) {
+            assertEquals(USED, use(Prebake.in(beans, EnumBean.class), "{\"e\":\"A\"}"));
+        }
+    }
+
     // Generated with the superclass in the bean's own loader: another plan.
     @Test
     public void superclassOfAnotherLoaderOnlyAtRunTime() throws Exception {
@@ -513,6 +574,23 @@ public class PrebakedLookupsTest
             assertEquals(Set.of(bean.getName(), Kid.class.getName()),
                     Set.copyOf(Prebake.beans(r)));
             assertEquals(r.classNames().size(), Prebake.classFiles(r).size());
+        }
+    }
+
+    // At build time: no codec works in the bean's loader, also none for one
+    // loader. One failure for each direction, and nothing else.
+    @Test
+    public void codecThatNeverWorksReportedOnce() throws Exception {
+        copy(Kid.class);
+        copy(ValueWriter.class);
+        try (ChildFirstLoader loader = new ChildFirstLoader("own-copy",
+                PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+            PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(
+                    JsonMapper.builder().build(), List.of(Prebake.in(loader, Kid.class)));
+            assertEquals(Set.of(), r.classNames());
+            assertEquals(List.of(true, true), r.unaccelerated().stream()
+                    .map(PrebakedCodecGenerator.Unaccelerated::isFailure).toList(),
+                    r.unaccelerated().toString());
         }
     }
 
