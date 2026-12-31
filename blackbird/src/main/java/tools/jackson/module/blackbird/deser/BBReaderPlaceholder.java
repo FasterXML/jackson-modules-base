@@ -62,14 +62,12 @@ final class BBReaderPlaceholder extends BeanDeserializer
         _demoted = (codec == null);
     }
 
-    // Contextualization is the stock one; when it leaves this deserializer
-    // as it is, the codec (or, when demoted, the stock copy) takes its place.
-    // It runs on this resolved instance, never on the copy: copies do not
-    // carry _propertiesContextualized, so contextualizing one would redo
-    // the property contextualization that resolution already did. The copy
-    // caches the name matcher when constructed, and contextualization
-    // initializes the matcher, so the copy is made after that (a racing
-    // duplicate copy is harmless).
+    // Contextualization runs on this resolved instance, never on the stock
+    // copy: copies do not carry _propertiesContextualized, so contextualizing
+    // one would redo the property contextualization that resolution already
+    // did. The copy caches the name matcher when constructed, and
+    // contextualization initializes the matcher, so the copy is made after
+    // that (a racing duplicate copy is harmless).
     @Override
     public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
         ValueDeserializer<?> contextual = super.createContextual(ctxt, property);

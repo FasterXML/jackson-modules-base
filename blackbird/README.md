@@ -87,7 +87,9 @@ Blackbird installs.
 
 If a modifier wraps a bean serializer or deserializer, extend
 `DelegatingSerializer` or `DelegatingDeserializer`: Blackbird does not
-accelerate a bean inside any other wrapper.
+accelerate a bean inside any other wrapper. Blackbird calls
+`newDelegatingInstance` on the wrapper, so it must return an equivalent wrapper
+around the new delegatee.
 
 No access setup is required beyond what stock databind already needs. On the
 module path, that is `opens your.package to tools.jackson.databind` for

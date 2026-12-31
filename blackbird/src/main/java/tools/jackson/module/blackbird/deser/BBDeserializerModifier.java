@@ -54,15 +54,7 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
         if (deserializer instanceof DelegatingDeserializer) {
             ValueDeserializer<?> delegatee = deserializer.getDelegatee();
             ValueDeserializer<?> modified = doModify(config, beanDescRef, delegatee, true);
-            if (modified == delegatee) {
-                return deserializer;
-            }
-            // Stock databind seldom asks a wrapper for a copy, so a defect of
-            // that method must not have an effect here.
-            ValueDeserializer<?> copy = deserializer.replaceDelegatee(modified);
-            return (copy != null && copy.getClass() == deserializer.getClass()
-                    && copy.getDelegatee() == modified) ? copy
-                            : skip(beanDescRef, deserializer, "wrapper that does not copy itself");
+            return (modified == delegatee) ? deserializer : deserializer.replaceDelegatee(modified);
         }
         if (deserializer.getClass() != BeanDeserializer.class
                 && deserializer.getClass() != BuilderBasedDeserializer.class) {

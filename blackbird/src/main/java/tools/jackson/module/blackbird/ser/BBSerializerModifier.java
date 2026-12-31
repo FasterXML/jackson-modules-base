@@ -50,15 +50,7 @@ public class BBSerializerModifier extends ValueSerializerModifier
         if (serializer instanceof DelegatingSerializer) {
             ValueSerializer<?> delegatee = serializer.getDelegatee();
             ValueSerializer<?> modified = doModify(beanDescRef, delegatee, true);
-            if (modified == delegatee) {
-                return serializer;
-            }
-            // Stock databind seldom asks a wrapper for a copy, so a defect of
-            // that method must not have an effect here.
-            ValueSerializer<?> copy = serializer.replaceDelegatee(modified);
-            return (copy != null && copy.getClass() == serializer.getClass()
-                    && copy.getDelegatee() == modified) ? copy
-                            : skip(beanDescRef, serializer, "wrapper that does not copy itself");
+            return (modified == delegatee) ? serializer : serializer.replaceDelegatee(modified);
         }
         if (serializer.getClass() != BeanSerializer.class
                 && serializer.getClass() != UnrolledBeanSerializer.class) {

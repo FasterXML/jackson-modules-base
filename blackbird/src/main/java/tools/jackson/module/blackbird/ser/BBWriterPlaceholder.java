@@ -53,9 +53,6 @@ final class BBWriterPlaceholder extends BeanSerializer
         }
     }
 
-    // Contextualization is the stock one, on this resolved instance; when it
-    // leaves this serializer as it is, the generated writer (or, when
-    // demoted, the original serializer) takes its place.
     @Override
     public ValueSerializer<?> createContextual(SerializationContext ctxt, BeanProperty property) {
         ValueSerializer<?> contextual = super.createContextual(ctxt, property);

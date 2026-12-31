@@ -59,9 +59,7 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
         _demoted = (codec == null);
     }
 
-    // As in BBReaderPlaceholder: contextualize this resolved instance, then
-    // hand out the codec or the stock copy (made after contextualization)
-    // when that leaves it as it is.
+    // See BBReaderPlaceholder
     @Override
     public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
         ValueDeserializer<?> contextual = super.createContextual(ctxt, property);

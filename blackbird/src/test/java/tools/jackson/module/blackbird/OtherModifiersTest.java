@@ -2,6 +2,8 @@ package tools.jackson.module.blackbird;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -11,8 +13,14 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIdentityInfo;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonMerge;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.fasterxml.jackson.annotation.JsonView;
 import com.fasterxml.jackson.annotation.ObjectIdGenerators;
 
 import tools.jackson.core.JsonGenerator;
@@ -32,7 +40,6 @@ import tools.jackson.databind.ser.UnrolledBeanSerializer;
 import tools.jackson.databind.ser.ValueSerializerModifier;
 import tools.jackson.databind.ser.std.DelegatingSerializer;
 import tools.jackson.databind.ser.std.StdSerializer;
-
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -188,14 +195,16 @@ public class OtherModifiersTest extends BlackbirdTestBase
         }
     }
 
-    private static SimpleModule tag(String tag, Class<?> type) {
-        return new SimpleModule(tag)
+    /** Wraps the (de)serializers of the given beans. */
+    private static SimpleModule wrap(Set<Class<?>> types,
+            UnaryOperator<ValueSerializer<?>> ser, UnaryOperator<ValueDeserializer<?>> deser) {
+        return new SimpleModule()
             .setSerializerModifier(new ValueSerializerModifier() {
                 private static final long serialVersionUID = 1L;
                 @Override
                 public ValueSerializer<?> modifySerializer(SerializationConfig config,
                         BeanDescription.Supplier ref, ValueSerializer<?> s) {
-                    return (ref.getBeanClass() == type) ? new TagSerializer(tag, s) : s;
+                    return types.contains(ref.getBeanClass()) ? ser.apply(s) : s;
                 }
             })
             .setDeserializerModifier(new ValueDeserializerModifier() {
@@ -203,9 +212,13 @@ public class OtherModifiersTest extends BlackbirdTestBase
                 @Override
                 public ValueDeserializer<?> modifyDeserializer(DeserializationConfig config,
                         BeanDescription.Supplier ref, ValueDeserializer<?> d) {
-                    return (ref.getBeanClass() == type) ? new TagDeserializer(tag, d) : d;
+                    return types.contains(ref.getBeanClass()) ? deser.apply(d) : d;
                 }
             });
+    }
+
+    private static SimpleModule tag(String tag, Class<?> type) {
+        return wrap(Set.of(type), s -> new TagSerializer(tag, s), d -> new TagDeserializer(tag, d));
     }
 
     /*
@@ -304,16 +317,8 @@ public class OtherModifiersTest extends BlackbirdTestBase
     @ParameterizedTest
     @EnumSource(Order.class)
     public void wrappedBeanWithoutCodecWritesWithOriginalSerializer(Order order) {
-        SimpleModule module = new SimpleModule("uncontextualized")
-            .setSerializerModifier(new ValueSerializerModifier() {
-                private static final long serialVersionUID = 1L;
-                @Override
-                public ValueSerializer<?> modifySerializer(SerializationConfig config,
-                        BeanDescription.Supplier ref, ValueSerializer<?> s) {
-                    return (ref.getBeanClass() == Identified.class)
-                            ? new UncontextualizedSerializer(s) : s;
-                }
-            });
+        SimpleModule module = wrap(Set.of(Identified.class),
+                UncontextualizedSerializer::new, d -> d);
         String json = JsonMapper.builder().addModule(module).build()
                 .writeValueAsString(new Identified());
         assertEquals(a2q("{'a':1}"), json);
@@ -345,18 +350,15 @@ public class OtherModifiersTest extends BlackbirdTestBase
 
     /** Needs what it gets in resolve(), which databind calls once. */
     static class ResolvedDeserializer extends DelegatingDeserializer {
-        private final Function<ValueDeserializer<?>, ValueDeserializer<?>> copy;
         private String prefix;
 
-        ResolvedDeserializer(ValueDeserializer<?> delegatee,
-                Function<ValueDeserializer<?>, ValueDeserializer<?>> copy) {
+        ResolvedDeserializer(ValueDeserializer<?> delegatee) {
             super(delegatee);
-            this.copy = copy;
         }
 
         @Override
         protected ValueDeserializer<?> newDelegatingInstance(ValueDeserializer<?> delegatee) {
-            return copy.apply(delegatee);
+            return new ResolvedDeserializer(delegatee);
         }
 
         @Override
@@ -374,19 +376,15 @@ public class OtherModifiersTest extends BlackbirdTestBase
     }
 
     static class ResolvedSerializer extends DelegatingSerializer {
-        private final Function<ValueSerializer<?>, ValueSerializer<?>> copy;
         private String name;
 
-        ResolvedSerializer(ValueSerializer<?> delegatee,
-                Function<ValueSerializer<?>, ValueSerializer<?>> copy) {
+        ResolvedSerializer(ValueSerializer<?> delegatee) {
             super(delegatee);
-            this.copy = copy;
         }
 
-        @SuppressWarnings("unchecked")
         @Override
         protected ValueSerializer<Object> newDelegatingInstance(ValueSerializer<?> delegatee) {
-            return (ValueSerializer<Object>) copy.apply(delegatee);
+            return new ResolvedSerializer(delegatee);
         }
 
         @Override
@@ -409,52 +407,14 @@ public class OtherModifiersTest extends BlackbirdTestBase
         }
     }
 
-    /** What the method of a wrapper that copies it does. */
-    enum Copies {
-        COPY, NULL, DELEGATEE, FAILS;
-
-        <T> T of(T copy, T delegatee) {
-            return switch (this) {
-                case COPY -> copy;
-                case NULL -> null;
-                case DELEGATEE -> delegatee;
-                case FAILS -> throw new UnsupportedOperationException();
-            };
-        }
-
-        ValueDeserializer<?> wrap(ValueDeserializer<?> d) {
-            return new ResolvedDeserializer(d, d2 -> of(wrap(d2), d2));
-        }
-
-        ValueSerializer<?> wrap(ValueSerializer<?> s) {
-            return new ResolvedSerializer(s, s2 -> of(wrap(s2), s2));
-        }
-
-        SimpleModule module() {
-            return new SimpleModule("resolved")
-                .setSerializerModifier(new ValueSerializerModifier() {
-                    private static final long serialVersionUID = 1L;
-                    @Override
-                    public ValueSerializer<?> modifySerializer(SerializationConfig config,
-                            BeanDescription.Supplier ref, ValueSerializer<?> s) {
-                        return (ref.getBeanClass() == Pet.class) ? wrap(s) : s;
-                    }
-                })
-                .setDeserializerModifier(new ValueDeserializerModifier() {
-                    private static final long serialVersionUID = 1L;
-                    @Override
-                    public ValueDeserializer<?> modifyDeserializer(DeserializationConfig config,
-                            BeanDescription.Supplier ref, ValueDeserializer<?> d) {
-                        return (ref.getBeanClass() == Pet.class) ? wrap(d) : d;
-                    }
-                });
-        }
+    private static SimpleModule resolved() {
+        return wrap(Set.of(Pet.class), ResolvedSerializer::new, ResolvedDeserializer::new);
     }
 
     @ParameterizedTest
-    @EnumSource(Copies.class)
-    public void wrappedBeanAsWithoutBlackbird(Copies copies) {
-        JsonMapper stock = JsonMapper.builder().addModule(copies.module()).build();
+    @EnumSource(Order.class)
+    public void wrapperThatNeedsResolveWorksAsWithoutBlackbird(Order order) {
+        JsonMapper stock = JsonMapper.builder().addModule(resolved()).build();
         assertEquals("read:x", stock.readValue(a2q("{'name':'x'}"), Pet.class).name);
 
         // The wrapper changes the bean it writes, so each mapper gets its own
@@ -470,26 +430,20 @@ public class OtherModifiersTest extends BlackbirdTestBase
                     owner.typed = failingPet();
                     return owner;
                 });
-        for (Order order : Order.values()) {
-            JsonMapper mapper = order.mapperWith(copies.module());
-            for (Supplier<Object> value : values) {
-                assertEquals(outcome(() -> stock.writeValueAsString(value.get())),
-                        outcome(() -> mapper.writeValueAsString(value.get())), order.name());
-            }
-            String typed = "'typed':{'@class':'" + Pet.class.getName() + "','name':'y'";
-            for (String doc : List.of("{'pet':{'name':'x','age':3}," + typed + "}}",
-                    "{'pet':{'name':'x','age':'?'}}", "{'pet':{'unknown':1}}", "{'pet':[1]}",
-                    "{'pet':null}", "{" + typed + ",'age':{}}}")) {
-                assertEquals(outcome(() -> name(stock.readValue(a2q(doc), Owner.class))),
-                        outcome(() -> name(mapper.readValue(a2q(doc), Owner.class))),
-                        order + " " + doc);
-            }
-            boolean accelerates = (copies == Copies.COPY);
-            assertEquals(accelerates,
-                    hasGeneratedCodec(rootReader(mapper, Pet.class).getDelegatee()));
-            assertEquals(accelerates,
-                    hasGeneratedCodec(rootWriter(mapper, Pet.class).getDelegatee()));
+        JsonMapper mapper = order.mapperWith(resolved());
+        for (Supplier<Object> value : values) {
+            assertEquals(outcome(() -> stock.writeValueAsString(value.get())),
+                    outcome(() -> mapper.writeValueAsString(value.get())));
         }
+        String typed = "'typed':{'@class':'" + Pet.class.getName() + "','name':'y'";
+        for (String doc : List.of("{'pet':{'name':'x','age':3}," + typed + "}}",
+                "{'pet':{'name':'x','age':'?'}}", "{'pet':{'unknown':1}}", "{'pet':[1]}",
+                "{'pet':null}", "{" + typed + ",'age':{}}}")) {
+            assertEquals(outcome(() -> name(stock.readValue(a2q(doc), Owner.class))),
+                    outcome(() -> name(mapper.readValue(a2q(doc), Owner.class))), doc);
+        }
+        assertTrue(hasGeneratedCodec(rootReader(mapper, Pet.class).getDelegatee()));
+        assertTrue(hasGeneratedCodec(rootWriter(mapper, Pet.class).getDelegatee()));
     }
 
     private static Pet failingPet() {
@@ -509,5 +463,162 @@ public class OtherModifiersTest extends BlackbirdTestBase
         } catch (RuntimeException e) {
             return e.toString();
         }
+    }
+
+    static class Shown { }
+    static class Hidden { }
+
+    @JsonPropertyOrder({ "x", "y", "z" })
+    public static class Point {
+        @JsonView({ Shown.class, Hidden.class })
+        public int x = 1;
+        @JsonView({ Shown.class, Hidden.class })
+        public int y = 2;
+        @JsonView(Hidden.class)
+        public int z = 3;
+    }
+
+    public static class Merging {
+        @JsonMerge
+        public Point point = new Point();
+    }
+
+    @JsonPropertyOrder({ "before", "point", "after" })
+    public static class Unwrapping {
+        public int before = 8;
+        @JsonUnwrapped(prefix = "p_")
+        public Point point = new Point();
+        public int after = 9;
+    }
+
+    public static class Ignoring {
+        @JsonIgnoreProperties("x")
+        public Point point = new Point();
+    }
+
+    public static class Formatting {
+        @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+        public Point array = new Point();
+        @JsonFormat(with = JsonFormat.Feature.ACCEPT_CASE_INSENSITIVE_PROPERTIES)
+        public Point anyCase = new Point();
+    }
+
+    static class CountingSerializer extends DelegatingSerializer {
+        private final AtomicInteger calls;
+
+        CountingSerializer(AtomicInteger calls, ValueSerializer<?> delegatee) {
+            super(delegatee);
+            this.calls = calls;
+        }
+
+        @Override
+        protected ValueSerializer<Object> newDelegatingInstance(ValueSerializer<?> delegatee) {
+            return new CountingSerializer(calls, delegatee);
+        }
+
+        @Override
+        public void serialize(Object value, JsonGenerator g, SerializationContext ctxt) {
+            calls.incrementAndGet();
+            super.serialize(value, g, ctxt);
+        }
+    }
+
+    static class CountingDeserializer extends DelegatingDeserializer {
+        private final AtomicInteger calls;
+
+        CountingDeserializer(AtomicInteger calls, ValueDeserializer<?> delegatee) {
+            super(delegatee);
+            this.calls = calls;
+        }
+
+        @Override
+        protected ValueDeserializer<?> newDelegatingInstance(ValueDeserializer<?> delegatee) {
+            return new CountingDeserializer(calls, delegatee);
+        }
+
+        @Override
+        public Object deserialize(JsonParser p, DeserializationContext ctxt) {
+            calls.incrementAndGet();
+            return super.deserialize(p, ctxt);
+        }
+
+        @Override
+        public Object deserialize(JsonParser p, DeserializationContext ctxt, Object intoValue) {
+            calls.incrementAndGet();
+            return super.deserialize(p, ctxt, intoValue);
+        }
+    }
+
+    // With and without Blackbird: the same result, and as many calls of the wrapper
+    private static void assertWrapped(Order order, String expected,
+            Function<JsonMapper, String> action) {
+        AtomicInteger stockCalls = new AtomicInteger();
+        assertEquals(a2q(expected), action.apply(
+                JsonMapper.builder().addModule(counting(stockCalls)).build()));
+
+        AtomicInteger calls = new AtomicInteger();
+        JsonMapper mapper = order.mapperWith(counting(calls));
+        assertEquals(a2q(expected), action.apply(mapper));
+        assertTrue(calls.get() > 0);
+        assertEquals(stockCalls.get(), calls.get());
+        assertTrue(hasGeneratedCodec(rootReader(mapper, Point.class).getDelegatee()));
+        assertTrue(hasGeneratedCodec(rootWriter(mapper, Point.class).getDelegatee()));
+    }
+
+    private static SimpleModule counting(AtomicInteger calls) {
+        return wrap(Set.of(Point.class, Merging.class, Unwrapping.class,
+                        Ignoring.class, Formatting.class),
+                s -> new CountingSerializer(calls, s), d -> new CountingDeserializer(calls, d));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Order.class)
+    public void wrappedBeanUpdatesExistingValue(Order order) {
+        assertWrapped(order, "{'x':1,'y':7,'z':3}", mapper -> {
+            Point point = new Point();
+            assertSame(point, mapper.readerForUpdating(point).readValue(a2q("{'y':7}")));
+            return mapper.writeValueAsString(point);
+        });
+        assertWrapped(order, "{'point':{'x':1,'y':7,'z':3}}", mapper -> {
+            Merging merging = new Merging();
+            Point point = merging.point;
+            mapper.readerForUpdating(merging).readValue(a2q("{'point':{'y':7}}"));
+            assertSame(point, merging.point);
+            return mapper.writeValueAsString(merging);
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(Order.class)
+    public void wrappedBeanUnwraps(Order order) {
+        String json = "{'before':4,'p_x':5,'p_y':6,'p_z':7,'after':8}";
+        assertWrapped(order, json, mapper ->
+                mapper.writeValueAsString(mapper.readValue(a2q(json), Unwrapping.class)));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Order.class)
+    public void wrappedBeanAppliesActiveView(Order order) {
+        String json = "{'x':5,'y':6,'z':7}";
+        assertWrapped(order, "{'x':1,'y':2}", mapper ->
+                mapper.writerWithView(Shown.class).writeValueAsString(new Point()));
+        assertWrapped(order, "{'x':1,'y':2,'z':3}", mapper ->
+                mapper.writerWithView(Hidden.class).writeValueAsString(new Point()));
+        assertWrapped(order, "{'x':5,'y':6,'z':3}", mapper -> mapper.writeValueAsString(
+                mapper.readerWithView(Shown.class).forType(Point.class).readValue(a2q(json))));
+        assertWrapped(order, json, mapper -> mapper.writeValueAsString(
+                mapper.readerWithView(Hidden.class).forType(Point.class).readValue(a2q(json))));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Order.class)
+    public void wrappedBeanAppliesPropertyOverrides(Order order) {
+        assertWrapped(order, "{'point':{'y':5,'z':3}}", mapper -> mapper.writeValueAsString(
+                mapper.readValue(a2q("{'point':{'x':4,'y':5}}"), Ignoring.class)));
+        assertWrapped(order, "[{'x':6,'y':7,'z':8},{'x':9,'y':2,'z':3}]", mapper -> {
+            Formatting read = mapper.readValue(
+                    a2q("{'array':[6,7,8],'anyCase':{'X':9}}"), Formatting.class);
+            return mapper.writeValueAsString(List.of(read.array, read.anyCase));
+        });
     }
 }
