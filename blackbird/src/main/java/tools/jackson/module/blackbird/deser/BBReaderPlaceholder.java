@@ -15,13 +15,9 @@ import tools.jackson.module.blackbird.codegen.CodegenDebug;
  * Takes the place of a stock {@link BeanDeserializer} (POJOs and records)
  * from the modifier on: it is a copy of that deserializer, so databind's
  * own checks see a {@code BeanDeserializer}, and it behaves as stock until
- * resolution. Resolving it resolves the stock
- * state and generates the codec, which needs the resolved properties and
- * the context's TokenStreamFactory. Contextualization then hands out the
- * codec, so steady-state call sites reference it with no extra hop. When
- * no codec is generated, contextualization hands out an exact-class copy of
- * the resolved stock state instead, so a demoted bean costs nothing over
- * stock.
+ * resolution. Resolving it resolves the stock state and generates the
+ * codec, which needs the resolved properties and the context's
+ * TokenStreamFactory.
  */
 final class BBReaderPlaceholder extends BeanDeserializer
 {

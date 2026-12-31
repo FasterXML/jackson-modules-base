@@ -11,7 +11,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIdentityInfo;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.annotation.ObjectIdGenerators;
 
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonParser;
@@ -274,6 +276,53 @@ public class OtherModifiersTest extends BlackbirdTestBase
         assertFalse(hasGeneratedCodec(rootReader(mapper, Created.class).getDelegatee()));
     }
 
+    /** Keeps the stock serializer: it has an Object Id. */
+    @JsonIdentityInfo(generator = ObjectIdGenerators.IntSequenceGenerator.class, property = "@id")
+    public static class Identified {
+        public int a = 1;
+    }
+
+    /** Never contextualizes its delegatee. */
+    static class UncontextualizedSerializer extends DelegatingSerializer {
+        UncontextualizedSerializer(ValueSerializer<?> delegatee) {
+            super(delegatee);
+        }
+
+        @Override
+        protected ValueSerializer<Object> newDelegatingInstance(ValueSerializer<?> delegatee) {
+            return new UncontextualizedSerializer(delegatee);
+        }
+
+        @Override
+        public ValueSerializer<?> createContextual(SerializationContext ctxt, BeanProperty property) {
+            return this;
+        }
+    }
+
+    // The original serializer is an UnrolledBeanSerializer, which does not
+    // need the contextualized Object Id writer that a BeanSerializer reads
+    @ParameterizedTest
+    @EnumSource(Order.class)
+    public void wrappedBeanWithoutCodecWritesWithOriginalSerializer(Order order) {
+        SimpleModule module = new SimpleModule("uncontextualized")
+            .setSerializerModifier(new ValueSerializerModifier() {
+                private static final long serialVersionUID = 1L;
+                @Override
+                public ValueSerializer<?> modifySerializer(SerializationConfig config,
+                        BeanDescription.Supplier ref, ValueSerializer<?> s) {
+                    return (ref.getBeanClass() == Identified.class)
+                            ? new UncontextualizedSerializer(s) : s;
+                }
+            });
+        String json = JsonMapper.builder().addModule(module).build()
+                .writeValueAsString(new Identified());
+        assertEquals(a2q("{'a':1}"), json);
+
+        JsonMapper mapper = order.mapperWith(module);
+        assertEquals(json, mapper.writeValueAsString(new Identified()));
+        assertFalse(hasGeneratedCodec(rootWriter(mapper, Identified.class).getDelegatee()));
+    }
+
     public static class Pet {
         public String name = "n";
         public int age;
@@ -408,18 +457,24 @@ public class OtherModifiersTest extends BlackbirdTestBase
         JsonMapper stock = JsonMapper.builder().addModule(copies.module()).build();
         assertEquals("read:x", stock.readValue(a2q("{'name':'x'}"), Pet.class).name);
 
-        Pet failing = new Pet();
-        failing.age = -1;
-        Owner failingInside = new Owner();
-        failingInside.pet = failing;
-        Owner failingTyped = new Owner();
-        failingTyped.typed = failing;
+        // The wrapper changes the bean it writes, so each mapper gets its own
+        List<Supplier<Object>> values = List.of(Pet::new, Owner::new,
+                OtherModifiersTest::failingPet,
+                () -> {
+                    Owner owner = new Owner();
+                    owner.pet = failingPet();
+                    return owner;
+                },
+                () -> {
+                    Owner owner = new Owner();
+                    owner.typed = failingPet();
+                    return owner;
+                });
         for (Order order : Order.values()) {
             JsonMapper mapper = order.mapperWith(copies.module());
-            for (Object value : List.of(new Pet(), new Owner(), failing, failingInside,
-                    failingTyped)) {
-                assertEquals(outcome(() -> stock.writeValueAsString(value)),
-                        outcome(() -> mapper.writeValueAsString(value)), order.name());
+            for (Supplier<Object> value : values) {
+                assertEquals(outcome(() -> stock.writeValueAsString(value.get())),
+                        outcome(() -> mapper.writeValueAsString(value.get())), order.name());
             }
             String typed = "'typed':{'@class':'" + Pet.class.getName() + "','name':'y'";
             for (String doc : List.of("{'pet':{'name':'x','age':3}," + typed + "}}",
@@ -435,6 +490,12 @@ public class OtherModifiersTest extends BlackbirdTestBase
             assertEquals(accelerates,
                     hasGeneratedCodec(rootWriter(mapper, Pet.class).getDelegatee()));
         }
+    }
+
+    private static Pet failingPet() {
+        Pet pet = new Pet();
+        pet.age = -1;
+        return pet;
     }
 
     private static String name(Owner owner) {

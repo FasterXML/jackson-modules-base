@@ -13,8 +13,7 @@ import tools.jackson.module.blackbird.codegen.CodegenDebug;
 /**
  * The builder-based counterpart of {@link BBReaderPlaceholder}: a copy of
  * the stock {@link BuilderBasedDeserializer} that generates the builder
- * codec when resolved, and hands out an exact-class copy of the resolved
- * stock state when no codec is generated.
+ * codec when resolved.
  */
 final class BBBuilderPlaceholder extends BuilderBasedDeserializer
 {

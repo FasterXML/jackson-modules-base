@@ -15,10 +15,7 @@ import tools.jackson.module.blackbird.codegen.CodegenDebug;
  * Takes the place of a stock bean serializer from the modifier on: it is a
  * copy of that serializer (as a {@link BeanSerializer}), so databind's own
  * checks see a bean serializer, and it behaves as stock until resolution.
- * Resolving it resolves the stock state and generates the writer, which
- * contextualization then hands out. When no writer is generated,
- * contextualization hands out the stock serializer instead, so a demoted
- * bean costs nothing over stock.
+ * Resolving it resolves the stock state and generates the writer.
  */
 final class BBWriterPlaceholder extends BeanSerializer
 {
@@ -79,7 +76,7 @@ final class BBWriterPlaceholder extends BeanSerializer
         if (codec != null) {
             codec.serialize(value, g, ctxt);
         } else {
-            super.serialize(value, g, ctxt);
+            _original.serialize(value, g, ctxt);
         }
     }
 
