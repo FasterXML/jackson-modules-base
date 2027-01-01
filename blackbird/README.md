@@ -281,12 +281,11 @@ ordinary class and must obey the access rules of Java:
 - A bean with an inaccessible property-based creator and a builder with an
   inaccessible build method keep the stock deserializer.
 - A property that the bean inherits from a class of another class loader stays
-  stock, unless a class of the bean's own loader extends that class directly
-  and the member has only primitive and JDK types. The generator makes codecs
-  for an application whose class loaders divide the classes as those of the
-  generator do, and for an application that loads all its classes with one.
-  With another division, the application can fail to find the codecs of the
-  bean.
+  stock, unless the member is public and has only primitive and JDK types. The
+  generator makes codecs for an application whose class loaders divide the
+  classes as those of the generator do, and for an application that loads all
+  its classes with one. With another division, the application can fail to find
+  the codecs of the bean.
 - An OSGi bundle cannot load a codec, because Blackbird does not export the
   package of its base class.
 - A hidden class gets no codec.

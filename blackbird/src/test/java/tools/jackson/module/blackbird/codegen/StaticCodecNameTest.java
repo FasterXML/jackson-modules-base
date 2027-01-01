@@ -76,7 +76,7 @@ public class StaticCodecNameTest
         assertComponents(WriterCodegen.GenWProp.class, "kind", "stock", "name", "child", "handle",
                 "link", "skipNull", "reason");
         assertComponents(StaticLinkage.Form.class, "fieldNames", "fieldTypes", "links", "viewed", "names");
-        assertComponents(StaticLinkage.Link.class, "op", "owner", "ownerInterface", "name",
+        assertComponents(StaticLinkage.Link.class, "op", "ownerClass", "name",
                 "methodType", "fieldType", "member");
     }
 

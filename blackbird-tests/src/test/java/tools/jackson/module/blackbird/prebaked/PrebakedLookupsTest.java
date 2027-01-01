@@ -140,9 +140,27 @@ public class PrebakedLookupsTest
 
     public static class NearBase extends Base { }
 
+    public interface HasX {
+        default int getX() { return 7; }
+    }
+
     // Inherits x from a class that its own loader does not ask for.
     public static class FarBean extends NearBase {
         public int y;
+    }
+
+    // Databind uses the field of Base, which the JVM does not find from here.
+    public static class HidingBase extends Base {
+        static int x;
+    }
+
+    public static class HidingBean extends HidingBase {
+        public int y;
+    }
+
+    public static class DefaultMethodBean implements HasX {
+        public int y;
+        public void setX(int x) { }
     }
 
     public static class KidGetterBase {
@@ -442,49 +460,83 @@ public class PrebakedLookupsTest
     // A property inherited from a class of the parent loader.
     @Test
     public void superclassOfAnotherLoader() throws Exception {
-        copy(Bean.class);
-        try (ChildFirstLoader build = new ChildFirstLoader("build",
-                PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
-            // The same codecs serve an application with one loader.
-            PrebakedCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(),
-                    List.of(Prebake.in(build, Bean.class)));
-            assertEquals(2, r.classNames().size(), r.classNames().toString());
-            assertEquals(List.of(), r.unaccelerated());
+        for (Class<?> type : List.of(Bean.class, FarBean.class, DefaultMethodBean.class)) {
+            copy(type);
+            try (ChildFirstLoader build = new ChildFirstLoader("build",
+                    PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+                PrebakedCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(),
+                        List.of(Prebake.in(build, type)));
+                assertEquals(List.of(), r.unaccelerated());
+            }
+            try (ChildFirstLoader beans = new ChildFirstLoader("beans",
+                    PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+                assertSame(type.getSuperclass(), Prebake.in(beans, type).getSuperclass());
+                assertEquals(USED, use(Prebake.in(beans, type), BEAN));
+            }
+            try (ChildFirstLoader beans = Prebake.owner(dir)) {
+                assertEquals(USED, use(Prebake.in(beans, type), BEAN));
+            }
         }
+    }
+
+    // The bean's loader has another copy of the class that declares the property,
+    // which the codec does not ask for.
+    @Test
+    public void copyOfTheDeclaringClassIsNotUsed() throws Exception {
+        copy(FarBean.class);
+        copy(Base.class);
         try (ChildFirstLoader beans = new ChildFirstLoader("beans",
                 PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
-            assertSame(Base.class, Prebake.in(beans, Bean.class).getSuperclass());
-            assertEquals(USED, use(Prebake.in(beans, Bean.class), BEAN));
+            Class<?> bean = Prebake.in(beans, FarBean.class);
+            PrebakedCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(),
+                    List.of(bean));
+            assertTrue(r.unaccelerated().stream().allMatch(u -> u.propertyName() == null),
+                    r.unaccelerated().toString());
+            assertEquals(USED, use(bean, BEAN));
+        }
+    }
+
+    // A field that the class between hides from the codec stays stock.
+    @Test
+    public void hiddenFieldOfAnotherLoader() throws Exception {
+        copy(HidingBean.class);
+        try (ChildFirstLoader beans = new ChildFirstLoader("beans",
+                PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+            Class<?> bean = Prebake.in(beans, HidingBean.class);
+            PrebakedCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(),
+                    List.of(bean));
+            assertEquals(List.of("x", "x"), r.unaccelerated().stream()
+                    .map(PrebakedCodecGenerator.Unaccelerated::propertyName).toList());
+            assertEquals(USED, use(bean, BEAN));
         }
     }
 
     // Generated like that, and the application has one loader for both, as a
-    // packaged one can: other codecs, that link the inherited property.
+    // packaged one can: other codecs, that link the package-private field.
     @Test
     public void superclassOfAnotherLoaderOnlyAtBuildTime() throws Exception {
-        for (Class<?> type : List.of(FarBean.class, PackageBean.class)) {
-            copy(type);
-            PrebakedCodecGenerator.Result r;
-            try (ChildFirstLoader build = new ChildFirstLoader("build",
-                    PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
-                r = Prebake.write(dir, JsonMapper.builder().build(),
-                        List.of(Prebake.in(build, type)));
-            }
-            assertEquals(4, r.classNames().size(), r.classNames().toString());
-            assertEquals(Set.of(type.getName()), Set.copyOf(r.codecOwners().values()));
-            // Of the reader and the writer, for the loaders of the build alone.
-            assertEquals(List.of("x", "x"), r.unaccelerated().stream()
-                    .map(PrebakedCodecGenerator.Unaccelerated::propertyName).toList(),
-                    r.unaccelerated().toString());
-            try (ChildFirstLoader beans = Prebake.owner(dir)) {
-                Class<?> bean = Prebake.in(beans, type);
-                assertSame(beans, bean.getSuperclass().getClassLoader());
-                assertEquals(USED, use(bean, BEAN));
-            }
-            try (ChildFirstLoader beans = new ChildFirstLoader("beans",
-                    PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
-                assertEquals(USED, use(Prebake.in(beans, type), BEAN));
-            }
+        Class<?> type = PackageBean.class;
+        copy(type);
+        PrebakedCodecGenerator.Result r;
+        try (ChildFirstLoader build = new ChildFirstLoader("build",
+                PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+            r = Prebake.write(dir, JsonMapper.builder().build(),
+                    List.of(Prebake.in(build, type)));
+        }
+        assertEquals(4, r.classNames().size(), r.classNames().toString());
+        assertEquals(Set.of(type.getName()), Set.copyOf(r.codecOwners().values()));
+        // Of the reader and the writer, for the loaders of the build alone.
+        assertEquals(List.of("x", "x"), r.unaccelerated().stream()
+                .map(PrebakedCodecGenerator.Unaccelerated::propertyName).toList(),
+                r.unaccelerated().toString());
+        try (ChildFirstLoader beans = Prebake.owner(dir)) {
+            Class<?> bean = Prebake.in(beans, type);
+            assertSame(beans, bean.getSuperclass().getClassLoader());
+            assertEquals(USED, use(bean, BEAN));
+        }
+        try (ChildFirstLoader beans = new ChildFirstLoader("beans",
+                PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+            assertEquals(USED, use(Prebake.in(beans, type), BEAN));
         }
     }
 
@@ -504,12 +556,12 @@ public class PrebakedLookupsTest
     // Generated with the superclass in the bean's own loader: another plan.
     @Test
     public void superclassOfAnotherLoaderOnlyAtRunTime() throws Exception {
-        bake(FarBean.class);
-        copy(FarBean.class);
+        bake(PackageBean.class);
+        copy(PackageBean.class);
         try (ChildFirstLoader beans = new ChildFirstLoader("beans",
                 PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
-            assertSame(NearBase.class, Prebake.in(beans, FarBean.class).getSuperclass());
-            assertEquals(STOCK, use(Prebake.in(beans, FarBean.class), BEAN));
+            assertSame(PackageBase.class, Prebake.in(beans, PackageBean.class).getSuperclass());
+            assertEquals(STOCK, use(Prebake.in(beans, PackageBean.class), BEAN));
         }
     }
 

@@ -331,14 +331,14 @@ public final class ReaderCodegen
             } else if (gp.link() != null) {
                 handleName[i] = "set" + i;
                 links.put(handleName[i], gp.link());
-                StaticCodecs.addLinked(linked, gp.link().member());
+                StaticCodecs.addLinked(linked, gp.link());
                 arms.append(':').append(gp.link().key());
             }
         }
         String constructionKey = "none";
         Link construct = construction.link();
         if (construct != null) {
-            StaticCodecs.addLinked(linked, construct.member());
+            StaticCodecs.addLinked(linked, construct);
             links.put((mode == Mode.BUILDER) ? "buildMethod" : "constructor", construct);
             constructionKey = construct.key();
         }

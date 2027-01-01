@@ -1,12 +1,7 @@
 package tools.jackson.module.blackbird.codegen;
 
-import java.lang.reflect.Executable;
-import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Member;
-import java.lang.reflect.Method;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 
 import tools.jackson.core.sym.PropertyNameMatcher;
@@ -239,7 +234,7 @@ public interface StaticCodecs
      * bytes depend on, and the class name carries the bean name and a digest
      * of the key. emitted: the emitter's input, a ReaderCodegen.Plan or a
      * WriterCodegen.Plan. linked: the classes the codec links (NAMED, the bean,
-     * and the declaring classes and descriptor types of its members).
+     * and the owners and descriptor types of its members).
      */
     record Plan(Class<?> beanClass, Direction direction, String key, String className,
             Object emitted, CodecArguments args, Class<?> base,
@@ -291,17 +286,10 @@ public interface StaticCodecs
         }
     }
 
-    // The classes an access to the member links: its owner and every type its
+    // The classes an access through the link links: its owner and every type its
     // descriptor names (loader-constrained even where a value is only passed on).
-    static void addLinked(Collection<Class<?>> linked, Member member) {
-        linked.add(member.getDeclaringClass());
-        if (member instanceof Executable e) {
-            Collections.addAll(linked, e.getParameterTypes());
-        }
-        if (member instanceof Method m) {
-            linked.add(m.getReturnType());
-        } else if (member instanceof Field f) {
-            linked.add(f.getType());
-        }
+    static void addLinked(Collection<Class<?>> linked, StaticLinkage.Link link) {
+        linked.add(link.ownerClass());
+        StaticLinkage.addSignature(linked, link.member());
     }
 }

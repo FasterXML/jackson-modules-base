@@ -12,8 +12,13 @@ import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,25 +43,34 @@ public final class StaticLinkage
     private StaticLinkage() {}
 
     /**
-     * One linked member access. owner is the member's declaring class (for NEW,
-     * the class constructed): through a subclass, a field reference could
+     * One linked member access. ownerClass is the member's declaring class (for
+     * NEW, the class constructed): through a subclass, a field reference could
      * resolve to a static field or interface constant declared nearer to it,
      * and a receiver cast to the declaring class admits every object the
-     * reflective member accepts. member: the reflective member, whose classes
-     * a lookup checks.
+     * reflective member accepts. Only a member of another class loader can
+     * have a subtype there (see ownerOf). member: the reflective member, whose
+     * classes a lookup checks.
      */
-    public record Link(Op op, ClassDesc owner, boolean ownerInterface, String name,
+    public record Link(Op op, Class<?> ownerClass, String name,
             MethodTypeDesc methodType, ClassDesc fieldType, Member member)
     {
         /** INVOKE: invokevirtual, or invokeinterface on an interface owner. */
         public enum Op { INVOKE, INVOKE_STATIC, GET_FIELD, PUT_FIELD, NEW }
+
+        public ClassDesc owner() {
+            return describe(ownerClass);
+        }
+
+        public boolean ownerInterface() {
+            return ownerClass.isInterface();
+        }
 
         /** The canonical form for plan keys: everything the instruction encodes. */
         String key() {
             String member = (op == Op.GET_FIELD || op == Op.PUT_FIELD)
                     ? framed(name) + ":" + fieldType.descriptorString()
                     : framed(name) + methodType.descriptorString();
-            return op + (ownerInterface ? "I" : "") + " " + owner.descriptorString() + "." + member;
+            return op + (ownerInterface() ? "I" : "") + " " + owner().descriptorString() + "." + member;
         }
 
         ClassDesc storedType() {
@@ -106,7 +120,7 @@ public final class StaticLinkage
         if (getter.getParameterCount() != 0 || !accessible(getter, owner, oneLoader)) {
             return null;
         }
-        return invoke(getter);
+        return invoke(getter, owner, oneLoader);
     }
 
     /** An instance field read, or null. */
@@ -114,7 +128,7 @@ public final class StaticLinkage
         if (!accessible(field, owner, oneLoader)) {
             return null;
         }
-        return new Link(Link.Op.GET_FIELD, describe(field.getDeclaringClass()), false,
+        return new Link(Link.Op.GET_FIELD, ownerOf(field, owner, oneLoader),
                 field.getName(), null, describe(field.getType()), field);
     }
 
@@ -127,7 +141,7 @@ public final class StaticLinkage
                 || !canName(setter.getParameterTypes()[0], owner, oneLoader)) {
             return null;
         }
-        return invoke(setter);
+        return invoke(setter, owner, oneLoader);
     }
 
     /** A non-final instance field write, or null. */
@@ -136,7 +150,7 @@ public final class StaticLinkage
                 || !canName(field.getType(), owner, oneLoader)) {
             return null;
         }
-        return new Link(Link.Op.PUT_FIELD, describe(field.getDeclaringClass()), false,
+        return new Link(Link.Op.PUT_FIELD, ownerOf(field, owner, oneLoader),
                 field.getName(), null, describe(field.getType()), field);
     }
 
@@ -146,7 +160,7 @@ public final class StaticLinkage
                 || !creates(ctor, owner, oneLoader)) {
             return null;
         }
-        return new Link(Link.Op.NEW, describe(owner), false, "<init>",
+        return new Link(Link.Op.NEW, owner, "<init>",
                 methodType(void.class, ctor), null, ctor);
     }
 
@@ -155,8 +169,8 @@ public final class StaticLinkage
         if (!Modifier.isStatic(factory.getModifiers()) || !creates(factory, owner, oneLoader)) {
             return null;
         }
-        return new Link(Link.Op.INVOKE_STATIC, describe(owner), owner.isInterface(),
-                factory.getName(), methodType(factory.getReturnType(), factory), null, factory);
+        return new Link(Link.Op.INVOKE_STATIC, owner, factory.getName(),
+                methodType(factory.getReturnType(), factory), null, factory);
     }
 
     private static boolean creates(Executable creator, Class<?> owner, boolean oneLoader) {
@@ -176,33 +190,49 @@ public final class StaticLinkage
      * Whether the types of a member that {@code owner} declares or inherits
      * are the ones that {@code owner}'s class loader resolves: always so for
      * a member declared in that loader, and for one of the platform. Also for
-     * a member of a class of another loader that a class of that loader
-     * extends, if only platform types are in the member's signature: to
-     * define the subclass, the loader resolved that class. For another
-     * inherited member, the answer could need a class load that the stock
-     * property never does, so it is false. With {@code oneLoader}, it is
-     * assumed.
+     * a member of another loader, if the link names a type that this loader
+     * resolved already and the member's signature has only platform types.
+     * For another inherited member, the answer could need a class load that
+     * the stock property never does, so it is false. With {@code oneLoader},
+     * it is assumed.
      */
     public static boolean sharesTypes(Link link, Class<?> owner, boolean oneLoader) {
         Class<?> declaring = link.member().getDeclaringClass();
         return oneLoader || declaring.getClassLoader() == owner.getClassLoader()
                 || ofPlatform(declaring)
-                || (extendsDirectly(owner, declaring) && platformSignature(link.member()));
+                || (resolvedSupertypes(owner).contains(link.ownerClass())
+                        && platformSignature(link.member()));
     }
 
-    // Whether declaring is the first superclass of owner that is of another loader.
-    private static boolean extendsDirectly(Class<?> owner, Class<?> declaring) {
-        Class<?> c = owner;
-        while (c != null && c.getClassLoader() == owner.getClassLoader()) {
-            c = c.getSuperclass();
+    // The supertypes of other loaders that owner's loader resolved when it
+    // defined owner and its supertypes: the classes come first.
+    private static Set<Class<?>> resolvedSupertypes(Class<?> owner) {
+        Set<Class<?>> own = new LinkedHashSet<>();
+        Set<Class<?>> resolved = new LinkedHashSet<>();
+        for (Class<?> c = owner; c != null; c = c.getSuperclass()) {
+            if (c.getClassLoader() != owner.getClassLoader()) {
+                resolved.add(c);
+                break;
+            }
+            own.add(c);
         }
-        return c == declaring;
+        Deque<Class<?>> todo = new ArrayDeque<>(own);
+        while (!todo.isEmpty()) {
+            for (Class<?> i : todo.poll().getInterfaces()) {
+                if (i.getClassLoader() != owner.getClassLoader()) {
+                    resolved.add(i);
+                } else if (own.add(i)) {
+                    todo.add(i);
+                }
+            }
+        }
+        return resolved;
     }
 
     private static boolean platformSignature(Member member) {
         List<Class<?>> types = new ArrayList<>();
-        StaticCodecs.addLinked(types, member);
-        for (Class<?> type : types.subList(1, types.size())) { // without the declaring class
+        addSignature(types, member);
+        for (Class<?> type : types) {
             while (type.isArray()) {
                 type = type.getComponentType();
             }
@@ -211,6 +241,52 @@ public final class StaticLinkage
             }
         }
         return true;
+    }
+
+    /** Adds every type that the member's descriptor names. */
+    static void addSignature(Collection<Class<?>> types, Member member) {
+        if (member instanceof Executable e) {
+            Collections.addAll(types, e.getParameterTypes());
+        }
+        if (member instanceof Method m) {
+            types.add(m.getReturnType());
+        } else if (member instanceof Field f) {
+            types.add(f.getType());
+        }
+    }
+
+    // The type through which an instruction names an inherited member: the
+    // declaring class, or for a member of another loader, a type that the
+    // owner's loader resolved already, if the JVM finds the member from there.
+    private static Class<?> ownerOf(Member m, Class<?> owner, boolean oneLoader) {
+        Class<?> declaring = m.getDeclaringClass();
+        if (oneLoader || declaring.getClassLoader() == owner.getClassLoader()
+                || ofPlatform(declaring)) {
+            return declaring;
+        }
+        for (Class<?> c : resolvedSupertypes(owner)) {
+            if (declaring.isAssignableFrom(c) && canName(c, owner, oneLoader)
+                    && !(m instanceof Field && hidden(m, c))) {
+                return c;
+            }
+        }
+        return declaring;
+    }
+
+    // Whether a field reference through c can find another field than f.
+    private static boolean hidden(Member f, Class<?> c) {
+        for (Class<?> k = c; k != f.getDeclaringClass(); k = k.getSuperclass()) {
+            for (Field other : k.getDeclaredFields()) {
+                if (other.getName().equals(f.getName())) {
+                    return true;
+                }
+            }
+        }
+        try {
+            return !c.getField(f.getName()).equals(f); // also looks in interfaces
+        } catch (NoSuchFieldException e) {
+            return true;
+        }
     }
 
     /** Whether no codec can be in the class's package, as a class of the JDK. */
@@ -280,7 +356,7 @@ public final class StaticLinkage
     }
 
     // owner (the bean or builder class) is only checked to inherit the
-    // member; the instruction names the declaring class (see Link).
+    // member; ownerOf gives the class that the instruction names.
     private static boolean accessible(Member m, Class<?> owner, boolean oneLoader) {
         Class<?> declaring = m.getDeclaringClass();
         return !Modifier.isStatic(m.getModifiers()) && declaring.isAssignableFrom(owner)
@@ -290,9 +366,8 @@ public final class StaticLinkage
                         : Modifier.isPublic(m.getModifiers()));
     }
 
-    private static Link invoke(Method m) {
-        Class<?> declaring = m.getDeclaringClass();
-        return new Link(Link.Op.INVOKE, describe(declaring), declaring.isInterface(), m.getName(),
+    private static Link invoke(Method m, Class<?> owner, boolean oneLoader) {
+        return new Link(Link.Op.INVOKE, ownerOf(m, owner, oneLoader), m.getName(),
                 methodType(m.getReturnType(), m), null, m);
     }
 
