@@ -22,6 +22,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import tools.jackson.databind.BeanDescription;
 import tools.jackson.databind.JavaType;
@@ -388,9 +389,24 @@ public final class PrebakedCodecGenerator
                     seen, reached, definer);
         }
         Iterator<PropertyWriter> props = serializer.properties();
+        if (!props.hasNext()) {
+            enqueue(elementType(copy, beanType), seen, reached, definer);
+        }
         while (props.hasNext()) {
             enqueue(props.next().getType(), seen, reached, definer);
         }
+    }
+
+    // The type of the values that databind writes for a type that holds others
+    // and is neither a container nor a reference type to it, or null.
+    private static JavaType elementType(ObjectMapper copy, JavaType type) {
+        for (Class<?> holder : List.of(Iterator.class, Iterable.class, Stream.class)) {
+            if (type.isTypeOrSubTypeOf(holder)) {
+                return copy.getTypeFactory().findFirstTypeParameter(type, holder);
+            }
+        }
+        JavaType entry = type.findSuperType(Map.Entry.class);
+        return (entry == null) ? null : entry.containedType(1);
     }
 
     // Containers are seen too: a container that contains itself ends here.

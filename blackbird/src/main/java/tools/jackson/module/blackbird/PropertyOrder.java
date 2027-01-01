@@ -1,5 +1,6 @@
 package tools.jackson.module.blackbird;
 
+import java.lang.reflect.Modifier;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -7,6 +8,7 @@ import java.util.Set;
 import tools.jackson.databind.AnnotationIntrospector;
 import tools.jackson.databind.BeanDescription;
 import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.PropertyName;
 import tools.jackson.databind.cfg.MapperConfig;
 import tools.jackson.databind.introspect.AnnotatedClass;
 import tools.jackson.databind.introspect.AnnotatedField;
@@ -38,8 +40,16 @@ final class PropertyOrder
         if (declared != null) {
             fixed.addAll(List.of(declared));
         }
+        // Databind leaves these fields out unless an annotation names them.
+        boolean dropsFinal = (direction == Direction.DESERIALIZER)
+                && !config.isEnabled(MapperFeature.ALLOW_FINAL_FIELDS_AS_MUTATORS);
         for (AnnotatedField field : cls.fields()) {
-            if (!field.isTransient()) {
+            boolean dropped = field.isTransient()
+                    || (dropsFinal && Modifier.isFinal(field.getModifiers()));
+            PropertyName explicit = (direction == Direction.SERIALIZER)
+                    ? intr.findNameForSerialization(config, field)
+                    : intr.findNameForDeserialization(config, field);
+            if (!dropped || explicit != null) {
                 String implicit = intr.findImplicitPropertyName(config, field);
                 fixed.add((implicit != null) ? implicit : field.getName());
             }

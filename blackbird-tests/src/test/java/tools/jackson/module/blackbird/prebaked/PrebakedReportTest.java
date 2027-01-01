@@ -1,9 +1,13 @@
 package tools.jackson.module.blackbird.prebaked;
 
+import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
@@ -162,6 +166,27 @@ public class PrebakedReportTest
 
     public record Derives(int a, int b) { }
 
+    @JsonDeserialize(builder = Built.Builder.class)
+    public static class Built {
+        @JsonPOJOBuilder(withPrefix = "")
+        public static class Builder {
+            private final List<String> a = new ArrayList<>();
+            private final List<String> b = new ArrayList<>();
+            public Builder a(List<String> v) { a.addAll(v); return this; }
+            public Builder b(List<String> v) { b.addAll(v); return this; }
+            public Built build() { return new Built(); }
+        }
+    }
+
+    public static class NamedTransients {
+        @JsonProperty transient int a;
+        @JsonProperty transient int b;
+        public int getA() { return a; }
+        public void setA(int a) { this.a = a; }
+        public int getB() { return b; }
+        public void setB(int b) { this.b = b; }
+    }
+
     private static PrebakedCodecGenerator.Result generateUnsorted(Class<?> type) {
         return PrebakedCodecGenerator.generate(JsonMapper.builder()
                 .disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY).build(), List.of(type));
@@ -179,15 +204,19 @@ public class PrebakedReportTest
         assertTrue(u.reason().contains("twice") && u.reason().contains("thrice")
                 && u.reason().contains("@JsonPropertyOrder"), u.reason());
 
-        assertTrue(generateUnsorted(SettersOnly.class).unaccelerated().stream().anyMatch(
-                f -> f.isFailure() && f.direction() == Direction.DESERIALIZER));
+        // Databind does not use the final fields of a builder.
+        for (Class<?> type : List.of(SettersOnly.class, Built.class)) {
+            assertTrue(generateUnsorted(type).unaccelerated().stream().anyMatch(
+                    f -> f.isFailure() && f.direction() == Direction.DESERIALIZER), type.getName());
+        }
         assertEquals(List.of(), report(Derived.class));
     }
 
     @Test
     public void propertiesWithAFixedOrder() {
         for (Class<?> type : List.of(DerivedOrdered.class, DerivedSorted.class,
-                DerivedIndexed.class, OneDerived.class, Derives.class, Mixed.class)) {
+                DerivedIndexed.class, OneDerived.class, Derives.class, Mixed.class,
+                NamedTransients.class)) {
             assertTrue(generateUnsorted(type).unaccelerated().stream()
                     .noneMatch(Unaccelerated::isFailure), type.getName());
         }
@@ -212,6 +241,29 @@ public class PrebakedReportTest
                 JsonMapper.builder().build(), List.of(HasValues.class));
         assertTrue(r.classNames().stream().anyMatch(n -> n.contains("BBWriter_")
                 && r.codecOwners().get(n).equals(Inner.class.getName())), r.classNames().toString());
+    }
+
+    public static class InIterable { public int n; }
+    public static class InIterator { public int n; }
+    public static class InStream { public int n; }
+    public static class InEntry { public int n; }
+
+    public static class Holders {
+        public Iterable<InIterable> iterable;
+        public Iterator<InIterator> iterator;
+        public Stream<InStream> stream;
+        public Map.Entry<String, InEntry> entry;
+    }
+
+    @Test
+    public void typesInHoldersGetAWriter() {
+        PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(
+                JsonMapper.builder().build(), List.of(Holders.class));
+        for (Class<?> type : List.of(InIterable.class, InIterator.class, InStream.class,
+                InEntry.class)) {
+            assertTrue(r.classNames().stream().anyMatch(n -> n.contains("BBWriter_")
+                    && r.codecOwners().get(n).equals(type.getName())), type.getName());
+        }
     }
 
     // Properties that lose their arms for the size of the class.
