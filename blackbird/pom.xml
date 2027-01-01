@@ -272,14 +272,7 @@ that generates a deserializer and a serializer class per bean with the JDK Class
                      codec's loader cannot resolve the bean's name to the same class; a
                      STATIC codec names the bean symbolically and the identity check makes it
                      a miss (stock); HIDDEN binds the Class object -->
-                !ChildClassloaderTest#testLoadInChildClassloader,
-                <!-- the fluent setter's return type is defined again by the bean's loader; a
-                     STATIC codec is used only if its loader resolves every type in a linked
-                     member's descriptor (which the JVM constrains when it links the call) to
-                     the member's, so that check loads the type through the codec's loader,
-                     finds the other copy, and the bean stays stock -->
-                !TestInaccessibleSetterTypes#testShadowedReturnType,
-                !TestInaccessibleSetterTypes#testReturnTypeIsNotLoaded
+                !ChildClassloaderTest#testLoadInChildClassloader
               </test>
             </configuration>
           </execution>

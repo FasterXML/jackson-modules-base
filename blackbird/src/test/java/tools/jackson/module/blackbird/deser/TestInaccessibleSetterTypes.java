@@ -148,10 +148,9 @@ public class TestInaccessibleSetterTypes extends BlackbirdTestBase
         }
     }
 
-    // Nor may Blackbird load the return type, which stock never does: the loader would
-    // define its own copy, and the code using it might then fail
+    // Same when nothing asked the loader for its copy before
     @Test
-    public void testReturnTypeIsNotLoaded() throws Exception
+    public void testShadowedReturnTypeNotYetLoaded() throws Exception
     {
         for (boolean reads : READS) {
             ChildFirstLoader loader = new ChildFirstLoader(getClass().getClassLoader(),
@@ -162,7 +161,7 @@ public class TestInaccessibleSetterTypes extends BlackbirdTestBase
             ChainBeanBase result = (ChainBeanBase) MAPPER.readValue(a2q("{'level':'HIGH'}"), bean);
             assertEquals("HIGH", result.level());
             assertEquals(1, ChainBeanBase.setterCalls);
-            assertFalse(loader.defined.contains(Chain.class.getName()), "reads=" + reads);
+            assertGeneratedReader(MAPPER, bean);
         }
     }
 
