@@ -8,10 +8,10 @@ import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.internal.GeneratedBuilderBase;
 import tools.jackson.module.blackbird.internal.GeneratedReaderBase;
 import tools.jackson.module.blackbird.internal.GeneratedWriterBase;
+import tools.jackson.module.blackbird.testutil.StaticCodecsTestMode;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,7 +33,9 @@ public abstract class DifferentialTestBase
         // this for every test class. Outside Maven (an IDE) this takes
         // effect only if it runs before Blackbird's codegen classes first
         // load, which read the property once.
-        System.setProperty("tools.jackson.module.blackbird.failOnCodegenError", "true");
+        if (System.getProperty("tools.jackson.module.blackbird.failOnCodegenError") == null) {
+            System.setProperty("tools.jackson.module.blackbird.failOnCodegenError", "true");
+        }
     }
 
     // Describes values; never has Blackbird.
@@ -48,7 +50,7 @@ public abstract class DifferentialTestBase
 
     protected static Mappers mappers(UnaryOperator<JsonMapper.Builder> config) {
         return new Mappers(config.apply(JsonMapper.builder()).build(),
-                config.apply(JsonMapper.builder()).addModule(new BlackbirdModule()).build());
+                config.apply(JsonMapper.builder()).addModule(StaticCodecsTestMode.module()).build());
     }
 
     /** The result of one operation: a value, or the exception it threw. */

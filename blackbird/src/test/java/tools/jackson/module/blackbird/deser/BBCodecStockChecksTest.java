@@ -8,6 +8,7 @@ import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIdentityInfo;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -25,8 +26,10 @@ import tools.jackson.databind.ObjectReader;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.deser.DeserializationProblemHandler;
+import tools.jackson.databind.deser.bean.BeanDeserializer;
 import tools.jackson.databind.exc.UnrecognizedPropertyException;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
 import tools.jackson.module.blackbird.BlackbirdTestBase;
 import tools.jackson.module.blackbird.internal.GeneratedBuilderBase;
 
@@ -183,6 +186,28 @@ public class BBCodecStockChecksTest extends BlackbirdTestBase
         public List<Item> items;
     }
 
+    // A bean whose (bean) deserializer delegates to an Item, so a scalar
+    // Object Id raises the forward reference from inside that deserializer.
+    public static final class ItemLink {
+        public final Item item;
+
+        private ItemLink(Item item) {
+            this.item = item;
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static ItemLink of(Item item) {
+            return new ItemLink(item);
+        }
+
+        @Override
+        public String toString() {
+            return "ItemLink(" + (item == null ? null : item.id) + ")";
+        }
+    }
+
+    public record LinkHolder(ItemLink ref, String tag) { }
+
     // A POJO property with an alias; a negative value fails in the setter.
     public static class AliasedPojo {
         int v;
@@ -316,6 +341,67 @@ public class BBCodecStockChecksTest extends BlackbirdTestBase
         String doc = "{\"holder\":{\"ref\":1,\"tag\":\"t\"},\"items\":[{\"id\":1,\"name\":\"a\"}]}";
         assertSameOutcome(VANILLA, MODULE, doc, RefDoc.class, d -> d.holder + "/" + d.items);
         assertThrows(Exception.class, () -> VANILLA.readValue(doc, RefDoc.class));
+    }
+
+    // The same with a component whose type has a bean deserializer of its own.
+    @Test
+    public void testForwardReferenceInBeanTypedRecordComponent() throws Exception {
+        ObjectMapper vanilla = JsonMapper.builder()
+                .disable(DeserializationFeature.FAIL_ON_UNRESOLVED_OBJECT_IDS).build();
+        ObjectMapper module = mapperBuilder()
+                .disable(DeserializationFeature.FAIL_ON_UNRESOLVED_OBJECT_IDS).build();
+        for (String doc : List.of("{\"ref\":7,\"tag\":\"t\"}", "{\"tag\":\"t\",\"ref\":7}",
+                "{\"ref\":{\"id\":7,\"name\":\"x\"},\"tag\":\"t\"}")) {
+            assertSameOutcome(vanilla, module, doc, LinkHolder.class, h -> h.toString());
+        }
+        assertEquals("LinkHolder[ref=null, tag=t]",
+                module.readValue("{\"ref\":7,\"tag\":\"t\"}", LinkHolder.class).toString());
+        assertGeneratedReader(module, LinkHolder.class);
+    }
+
+    public static class IntBox {
+        public int v;
+    }
+
+    public static class IntField {
+        public int n;
+        public String s;
+    }
+
+    public static class IntSetter {
+        int n;
+        String s;
+        public void setN(int n) { this.n = n; }
+        public void setS(String s) { this.s = s; }
+    }
+
+    public record IntRecord(int n, String s) { }
+
+    // A bean deserializer configured for int: it reads {"v":5} and returns
+    // the Integer 5, which stock stores in an int property or component.
+    @Test
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    public void testBeanDeserializerForPrimitiveProperty() throws Exception {
+        BeanDeserializer box = (BeanDeserializer) VANILLA._deserializationContext()
+                .findRootValueDeserializer(VANILLA.constructType(IntBox.class));
+        BeanDeserializer unboxer = new BeanDeserializer(box) {
+            @Override
+            public Object deserialize(JsonParser p, DeserializationContext ctxt) {
+                return ((IntBox) super.deserialize(p, ctxt)).v;
+            }
+        };
+        SimpleModule intFromObject = new SimpleModule("int-from-object")
+                .addDeserializer((Class) int.class, (ValueDeserializer) unboxer);
+        ObjectMapper vanilla = JsonMapper.builder().addModule(intFromObject).build();
+        ObjectMapper module = mapperBuilder().addModule(intFromObject).build();
+        String doc = "{\"n\":{\"v\":5},\"s\":\"x\"}";
+        assertSameOutcome(vanilla, module, doc, IntField.class, b -> b.n + "/" + b.s);
+        assertSameOutcome(vanilla, module, doc, IntSetter.class, b -> b.n + "/" + b.s);
+        assertSameOutcome(vanilla, module, doc, IntRecord.class, r -> r.toString());
+        assertEquals(5, module.readValue(doc, IntField.class).n);
+        assertGeneratedReader(module, IntField.class);
+        assertGeneratedReader(module, IntSetter.class);
+        assertGeneratedReader(module, IntRecord.class);
     }
 
     // A problem handler replaces the failed construction with null after the

@@ -151,6 +151,24 @@ jar on older JDKs. This module is test-only and is never published.</description
           <skip>true</skip>
         </configuration>
       </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>build-helper-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>add-shared-test-sources</id>
+            <phase>generate-test-sources</phase>
+            <goals>
+              <goal>add-test-source</goal>
+            </goals>
+            <configuration>
+              <sources>
+                <source>${project.basedir}/../blackbird/src/test/shared</source>
+              </sources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <!-- Force surefire to classpath mode: this module has no module-info.java,
            so tests must run on the classpath (unnamed module): Blackbird's
            in-tree tests run as Blackbird's own named module instead. -->
@@ -168,6 +186,56 @@ jar on older JDKs. This module is test-only and is never published.</description
             <tools.jackson.module.blackbird.failOnCodegenError>true</tools.jackson.module.blackbird.failOnCodegenError>
           </systemPropertyVariables>
         </configuration>
+        <executions>
+          <execution>
+            <id>default-test</id>
+            <configuration>
+              <excludedGroups>lenient | lenient-hidden</excludedGroups>
+            </configuration>
+          </execution>
+          <!-- Without strict mode, the tests of what then stays stock. Those
+               tagged lenient-hidden need it only with HIDDEN codecs. -->
+          <execution>
+            <id>lenient</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <reportsDirectory>${project.build.directory}/surefire-reports-lenient</reportsDirectory>
+              <groups>lenient | lenient-hidden</groups>
+              <systemPropertyVariables>
+                <tools.jackson.module.blackbird.failOnCodegenError>false</tools.jackson.module.blackbird.failOnCodegenError>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <!-- The suite again, with the mappers of DifferentialTestBase and BlackbirdInjectionTestBase using STATIC
+               (prebaked-style) codecs, emitted and defined in this JVM on demand
+               (testutil.StaticCodecsTestMode). The default execution stays HIDDEN. -->
+          <execution>
+            <id>static-codecs</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <reportsDirectory>${project.build.directory}/surefire-reports-static</reportsDirectory>
+              <excludedGroups>lenient</excludedGroups>
+              <systemPropertyVariables>
+                <tools.jackson.module.blackbird.test.staticCodecs>true</tools.jackson.module.blackbird.test.staticCodecs>
+              </systemPropertyVariables>
+              <!-- The only tests left out of the STATIC run, each after its reason: it
+                   asserts a fact that holds for HIDDEN codecs only. It is surefire's `test`
+                   parameter because includes/excludes refuse method filters; so -Dtest on the
+                   command line does not narrow this execution. Its first line is surefire's
+                   default includes (with `test` set, they no longer apply by themselves). -->
+              <test>
+                **/Test*.java, **/*Test.java, **/*Tests.java, **/*TestCase.java,
+                <!-- reads HIDDEN dump file names (<bean>-reader.class); STATIC dumps are
+                     named <codec class name>.class -->
+                !WideBeanTest#generatedMethodsStayWithinTheLimit
+              </test>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

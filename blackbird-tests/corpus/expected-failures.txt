@@ -9,3 +9,8 @@ tools.jackson.databind.module.SimpleModuleTest#testGetRegisteredModules :: expec
 tools.jackson.databind.module.SimpleModuleTest#testMultipleSimpleModules :: expected: <2> but was: <3>
 tools.jackson.databind.module.SimpleModuleTest#testAutoDiscovery :: expected: <0> but was: <1>
 tools.jackson.databind.module.SimpleModuleTest#testDuplicateModules5063 :: expected: <2> but was: <3>
+tools.jackson.databind.module.ModuleAutoRegister6457Test#autoRegistrationKeepsExplicitInstance :: expected: <1> but was: <2>
+tools.jackson.databind.module.ModuleAutoRegister6457Test#autoRegistrationSkipsOptedOutModuleDefaultLoader :: expected: <[tools.jackson.databind.module.ModuleAutoRegister6457Test$AutoModule6457]> but was: <[tools.jackson.databind.module.ModuleAutoRegister6457Test$AutoModule6457, tools.jackson.module.blackbird.BlackbirdModule]>
+tools.jackson.databind.module.ModuleAutoRegister6457Test#explicitRegistrationIgnoresOptOut :: expected: <[tools.jackson.databind.module.ModuleAutoRegister6457Test$NoAutoModule6457]> but was: <[tools.jackson.databind.module.ModuleAutoRegister6457Test$NoAutoModule6457, tools.jackson.module.blackbird.BlackbirdModule]>
+tools.jackson.databind.module.ModuleAutoRegister6457Test#autoRegistrationSkipsOptedOutModule :: expected: <[AutoModule6457, NoAutoModule6457]> but was: <[BlackbirdModule, AutoModule6457, NoAutoModule6457]>
+tools.jackson.databind.module.ModuleAutoRegister6457Test#optedOutModuleRegisteredAsDependency :: expected: <[tools.jackson.databind.module.ModuleAutoRegister6457Test$NoAutoModule6457, tools.jackson.databind.module.ModuleAutoRegister6457Test$DependentModule6457]> but was: <[tools.jackson.databind.module.ModuleAutoRegister6457Test$NoAutoModule6457, tools.jackson.databind.module.ModuleAutoRegister

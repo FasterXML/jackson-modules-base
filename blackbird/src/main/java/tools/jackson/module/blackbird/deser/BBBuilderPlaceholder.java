@@ -8,7 +8,11 @@ import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.deser.bean.BeanDeserializerBase;
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
+import tools.jackson.databind.jsontype.TypeDeserializer;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
+import tools.jackson.module.blackbird.codegen.ResolveGuard;
+import tools.jackson.module.blackbird.codegen.StaticCodecs;
 
 /**
  * The builder-based counterpart of {@link BBReaderPlaceholder}: a copy of
@@ -20,22 +24,33 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
 {
     private final boolean _declaresViews;
 
+    // StaticCodecs.Hidden (codecs generated at run time) or the source of STATIC codecs
+    private final StaticCodecs _staticCodecs;
+
     private volatile ValueDeserializer<Object> _codec;
 
     // Set once resolution generated no codec
     private volatile boolean _demoted;
 
+    private final ResolveGuard _guard;
+
     // A plain BuilderBasedDeserializer with this placeholder's resolved and
     // contextualized state, made on first demoted contextualization
     private volatile BeanDeserializerBase _stock;
 
-    BBBuilderPlaceholder(BuilderBasedDeserializer src, boolean declaresViews) {
+    BBBuilderPlaceholder(BuilderBasedDeserializer src, boolean declaresViews, StaticCodecs staticCodecs) {
         super(src);
         _declaresViews = declaresViews;
+        _staticCodecs = staticCodecs;
+        _guard = new ResolveGuard(staticCodecs, Direction.DESERIALIZER);
     }
 
     @Override
     public void resolve(DeserializationContext ctxt) {
+        _guard.resolve(() -> resolveCodec(ctxt));
+    }
+
+    private void resolveCodec(DeserializationContext ctxt) {
         CodegenDebug.log(() -> "reader resolve " + handledType().getName());
         super.resolve(ctxt);
         // A builder without a build method (the builder is the value) keeps
@@ -43,6 +58,8 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
         ValueDeserializer<Object> codec = null;
         if (_buildMethod == null) {
             CodegenDebug.log("reader gate: builder without build method");
+            _staticCodecs.gated(handledType(), Direction.DESERIALIZER,
+                    "builder without build method");
         } else {
             codec = BBReaderFactory.tryGenerate(new BBReaderFactory.Source(this, _anySetter,
                     _injectables != null, _beanProperties, _propertyBasedCreator,
@@ -50,7 +67,7 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
                     (_delegateDeserializer != null) || (_arrayDelegateDeserializer != null),
                     _externalTypeIdHandler != null, _unwrappedPropertyHandler != null,
                     _serializationShape == JsonFormat.Shape.ARRAY, _buildMethod),
-                    ctxt, _declaresViews);
+                    ctxt, _declaresViews, _staticCodecs);
         }
         _codec = codec;
         _demoted = (codec == null);
@@ -61,6 +78,7 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
     // when that leaves it as it is.
     @Override
     public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
+        _guard.check(handledType());
         ValueDeserializer<?> contextual = super.createContextual(ctxt, property);
         if (contextual != this) {
             return contextual;
@@ -97,6 +115,23 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
     @Override
     public Object deserialize(JsonParser p, DeserializationContext ctxt) {
         ValueDeserializer<Object> codec = _codec;
-        return (codec != null) ? codec.deserialize(p, ctxt) : super.deserialize(p, ctxt);
+        if (codec != null) {
+            return codec.deserialize(p, ctxt);
+        }
+        _guard.check(handledType());
+        return super.deserialize(p, ctxt);
+    }
+
+    @Override
+    public Object deserialize(JsonParser p, DeserializationContext ctxt, Object bean) {
+        _guard.check(handledType());
+        return super.deserialize(p, ctxt, bean);
+    }
+
+    @Override
+    public Object deserializeWithType(JsonParser p, DeserializationContext ctxt,
+            TypeDeserializer typeDeserializer) {
+        _guard.check(handledType());
+        return super.deserializeWithType(p, ctxt, typeDeserializer);
     }
 }

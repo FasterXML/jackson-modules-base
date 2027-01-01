@@ -8,8 +8,12 @@ import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.deser.bean.BeanDeserializer;
 import tools.jackson.databind.deser.bean.BeanDeserializerBase;
+import tools.jackson.databind.jsontype.TypeDeserializer;
 import tools.jackson.databind.util.NameTransformer;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
+import tools.jackson.module.blackbird.codegen.ResolveGuard;
+import tools.jackson.module.blackbird.codegen.StaticCodecs;
 
 /**
  * Takes the place of a stock {@link BeanDeserializer} (POJOs and records)
@@ -31,22 +35,33 @@ final class BBReaderPlaceholder extends BeanDeserializer
     // disabled DEFAULT_VIEW_INCLUSION forces onto unannotated properties).
     private final boolean _declaresViews;
 
+    // StaticCodecs.Hidden (codecs generated at run time) or the source of STATIC codecs
+    private final StaticCodecs _staticCodecs;
+
     private volatile ValueDeserializer<Object> _codec;
 
     // Set once resolution generated no codec
     private volatile boolean _demoted;
 
+    private final ResolveGuard _guard;
+
     // A plain BeanDeserializer with this placeholder's resolved and
     // contextualized state, made on first demoted contextualization
     private volatile BeanDeserializerBase _stock;
 
-    BBReaderPlaceholder(BeanDeserializer src, boolean declaresViews) {
+    BBReaderPlaceholder(BeanDeserializer src, boolean declaresViews, StaticCodecs staticCodecs) {
         super(src);
         _declaresViews = declaresViews;
+        _staticCodecs = staticCodecs;
+        _guard = new ResolveGuard(staticCodecs, Direction.DESERIALIZER);
     }
 
     @Override
     public void resolve(DeserializationContext ctxt) {
+        _guard.resolve(() -> resolveCodec(ctxt));
+    }
+
+    private void resolveCodec(DeserializationContext ctxt) {
         CodegenDebug.log(() -> "reader resolve " + handledType().getName());
         super.resolve(ctxt);
         ValueDeserializer<Object> codec = BBReaderFactory.tryGenerate(new BBReaderFactory.Source(
@@ -55,7 +70,7 @@ final class BBReaderPlaceholder extends BeanDeserializer
                 (_delegateDeserializer != null) || (_arrayDelegateDeserializer != null),
                 _externalTypeIdHandler != null, _unwrappedPropertyHandler != null,
                 _serializationShape == JsonFormat.Shape.ARRAY, null),
-                ctxt, _declaresViews);
+                ctxt, _declaresViews, _staticCodecs);
         _codec = codec;
         _demoted = (codec == null);
     }
@@ -70,6 +85,7 @@ final class BBReaderPlaceholder extends BeanDeserializer
     // duplicate copy is harmless).
     @Override
     public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
+        _guard.check(handledType());
         ValueDeserializer<?> contextual = super.createContextual(ctxt, property);
         if (contextual != this) {
             return contextual;
@@ -106,7 +122,24 @@ final class BBReaderPlaceholder extends BeanDeserializer
     @Override
     public Object deserialize(JsonParser p, DeserializationContext ctxt) {
         ValueDeserializer<Object> codec = _codec;
-        return (codec != null) ? codec.deserialize(p, ctxt) : super.deserialize(p, ctxt);
+        if (codec != null) {
+            return codec.deserialize(p, ctxt);
+        }
+        _guard.check(handledType());
+        return super.deserialize(p, ctxt);
+    }
+
+    @Override
+    public Object deserialize(JsonParser p, DeserializationContext ctxt, Object bean) {
+        _guard.check(handledType());
+        return super.deserialize(p, ctxt, bean);
+    }
+
+    @Override
+    public Object deserializeWithType(JsonParser p, DeserializationContext ctxt,
+            TypeDeserializer typeDeserializer) {
+        _guard.check(handledType());
+        return super.deserializeWithType(p, ctxt, typeDeserializer);
     }
 
     // BeanDeserializer unwraps only for its exact class (subclasses "MUST

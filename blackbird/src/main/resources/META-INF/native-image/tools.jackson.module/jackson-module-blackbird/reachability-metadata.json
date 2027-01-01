@@ -1,0 +1,3 @@
+{
+  "resources": [ { "glob": "META-INF/tools.jackson.module.blackbird/codecs" } ]
+}

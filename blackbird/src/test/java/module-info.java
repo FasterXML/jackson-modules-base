@@ -24,7 +24,6 @@ module tools.jackson.module.blackbird
     opens tools.jackson.module.blackbird.deser.convert;
     opens tools.jackson.module.blackbird.deser.filter;
     opens tools.jackson.module.blackbird.deser.inject;
-    opens tools.jackson.module.blackbird.deser.isolated;
     opens tools.jackson.module.blackbird.deser.java8;
     opens tools.jackson.module.blackbird.deser.jdk;
     opens tools.jackson.module.blackbird.deser.merge;

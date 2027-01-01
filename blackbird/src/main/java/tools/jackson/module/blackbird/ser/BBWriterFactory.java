@@ -23,11 +23,14 @@ import tools.jackson.databind.ser.jdk.NumberSerializers;
 import tools.jackson.databind.ser.jdk.StringSerializer;
 import tools.jackson.databind.ser.std.NullSerializer;
 import tools.jackson.databind.MapperFeature;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
+import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.codegen.ReaderCodegen.ViewStrategy;
-import tools.jackson.module.blackbird.codegen.WriterCodegen;
 import tools.jackson.module.blackbird.codegen.WriterCodegen.GenWProp;
 import tools.jackson.module.blackbird.codegen.WriterCodegen.WKind;
 import tools.jackson.module.blackbird.codegen.MemberHandles;
+import tools.jackson.module.blackbird.codegen.StaticLinkage;
+import tools.jackson.module.blackbird.codegen.StaticLinkage.Link;
 import tools.jackson.module.blackbird.internal.GeneratedWriterBase;
 import tools.jackson.module.blackbird.internal.IndexMasks;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
@@ -37,10 +40,10 @@ import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
  * Builds a generated serializer from a resolved stock bean serializer, or
  * returns null when the bean does not qualify. Same philosophy as the
  * deserializer side: anything not cheaply verifiable rides the stock
- * PropertyWriter from generated code, and member access goes through
- * {@link MemberHandles} - databind ran fixAccess on every accessor before
- * this factory sees it, so an unreflect failure means the stock path could
- * not read the property either, and the property demotes.
+ * PropertyWriter from generated code. In a writer generated at run time,
+ * member access goes through {@link MemberHandles}; what it cannot reach
+ * demotes to stock. A STATIC writer links what {@link StaticLinkage} accepts; another
+ * member is a STOCK arm.
  */
 final class BBWriterFactory
 {
@@ -51,92 +54,116 @@ final class BBWriterFactory
             WKind.STRING, StringSerializer.class,
             WKind.INT, NumberSerializers.IntegerSerializer.class,
             WKind.LONG, NumberSerializers.LongSerializer.class,
+            WKind.DOUBLE, NumberSerializers.DoubleSerializer.class,
             WKind.BOOLEAN, BooleanSerializer.class);
 
     private BBWriterFactory() {}
-
-    // CodegenFallbacks.FAIL_ON_ERROR, copied here so that the stack overflow
-    // handler of tryGenerate reads a field of this initialized class.
-    // Reading CodegenFallbacks there would instead run its static
-    // initializer (a logger lookup) on the nearly exhausted stack, if
-    // nothing has used it yet; this copy initializes it along with this
-    // class, early.
-    private static final boolean FAIL_ON_STACK_OVERFLOW = CodegenFallbacks.FAIL_ON_ERROR;
 
     // props and filtered: the resolved _props and _filteredProps of delegate,
     // which are protected. asArray: the bean's own shape is ARRAY.
     static ValueSerializer<Object> tryGenerate(BeanSerializerBase delegate,
             BeanPropertyWriter[] props, BeanPropertyWriter[] filtered, boolean hasTypeId,
-            boolean asArray, SerializationContext ctxt) {
+            boolean asArray, SerializationContext ctxt, StaticCodecs staticCodecs) {
+        // Asked before the stack can run out.
+        boolean strict = staticCodecs.strict();
         ValueSerializer<Object> codec;
         try {
-            codec = generate(delegate, props, filtered, hasTypeId,
-                    asArray, ctxt);
+            codec = shipped(delegate, props, filtered, hasTypeId, asArray, ctxt, staticCodecs);
+            if (codec == null) {
+                codec = generate(delegate, props, filtered, hasTypeId, asArray, ctxt,
+                        staticCodecs);
+            }
         } catch (StackOverflowError e) {
-            // Generation ran out of stack deep in a recursive resolution: not
-            // a generator bug, and the stock path, which needs no generation,
-            // can still complete the call. Nothing more (not even logging)
-            // runs on the nearly exhausted stack. In strict mode (the test
-            // suites) it more likely is unbounded recursion in the
-            // generator, so it fails the test. The check only reads a field
-            // of this (initialized) class.
-            if (FAIL_ON_STACK_OVERFLOW) {
+            // Generation ran out of stack deep in a recursive resolution: the
+            // stock path, which needs no generation, can still complete the
+            // call. Nothing more (not even logging) runs on the nearly
+            // exhausted stack.
+            staticCodecs.stackOverflowed();
+            if (strict) {
                 throw e;
             }
             return null;
-        } catch (VirtualMachineError e) {
-            // Out of memory or a broken JVM, not a generator bug: never demote
+        } catch (VirtualMachineError | StaticCodecs.StrictModeException e) {
+            // Out of memory or a broken JVM, not a generator bug: never demote.
             throw e;
         } catch (Throwable t) {
             if (CodegenDebug.ENABLED) {
                 CodegenDebug.log(() -> "writer tryGenerate " + delegate.handledType().getName() + " threw:");
                 t.printStackTrace();
             }
+            staticCodecs.failed(delegate.handledType(), Direction.SERIALIZER, t);
             CodegenFallbacks.generationFailure(delegate.handledType(), t);
+            if (strict) {
+                throw StaticCodecs.StrictModeException.of(delegate.handledType(),
+                        Direction.SERIALIZER, t);
+            }
             return null;
         }
         // Outside the try: tracing must not turn into a demotion of a codec
         // that generated fine.
+        ValueSerializer<Object> result = codec;
         CodegenDebug.log(() -> "writer tryGenerate " + delegate.handledType().getName()
-                + " -> " + (codec == null ? "null (gated)" : codec.getClass().getName()));
-        return codec;
+                + " -> " + (result == null ? "null (gated)" : result.getClass().getName()));
+        return result;
     }
 
-    private static ValueSerializer<Object> gate(String reason) {
+    // The bean's shipped codec, or null: one is made at run time.
+    private static ValueSerializer<Object> shipped(BeanSerializerBase delegate,
+            BeanPropertyWriter[] props, BeanPropertyWriter[] filtered, boolean hasTypeId,
+            boolean asArray, SerializationContext ctxt, StaticCodecs staticCodecs) {
+        try {
+            StaticCodecs shipped = staticCodecs.shippedFirst(delegate.handledType());
+            return (shipped == null) ? null : generate(delegate, props, filtered, hasTypeId, asArray, ctxt, shipped);
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (Throwable t) {
+            CodegenFallbacks.generationFailure(delegate.handledType(), t);
+            return null;
+        }
+    }
+
+    private static ValueSerializer<Object> gate(StaticCodecs staticCodecs, Class<?> beanClass,
+            String reason) {
         CodegenDebug.log(() -> "writer gate: " + reason);
+        staticCodecs.gated(beanClass, Direction.SERIALIZER, reason);
         return null;
     }
 
     private static ValueSerializer<Object> generate(BeanSerializerBase delegate,
             BeanPropertyWriter[] beanProps, BeanPropertyWriter[] filtered, boolean hasTypeId,
-            boolean asArray, SerializationContext ctxt)
+            boolean asArray, SerializationContext ctxt, StaticCodecs staticCodecs)
             throws ReflectiveOperationException {
         // Stock contextualizes an array-shaped bean to its as-array
         // serializer, which writes with its own loop and calls back into the
         // placeholder only on stock paths (unwrapping, copies), never into a
         // writer codec.
         if (asArray) {
-            return gate("array shape");
+            return gate(staticCodecs, delegate.handledType(), "array shape");
         }
         if (delegate.usesObjectId() || delegate.getFilterId() != null) {
-            return gate("object id or filter id");
+            return gate(staticCodecs, delegate.handledType(), "object id or filter id");
         }
         Class<?> beanClass = delegate.handledType();
+        if (staticCodecs.linksStatically() && StaticLinkage.ofPlatform(beanClass)) {
+            return gate(staticCodecs, delegate.handledType(), "class of the JDK");
+        }
         List<GenWProp> props = new ArrayList<>();
         for (Iterator<PropertyWriter> it = delegate.properties(); it.hasNext(); ) {
             PropertyWriter writer = it.next();
-            props.add(classify(writer));
+            props.add(classify(writer, staticCodecs.linksStatically() ? beanClass : null,
+                    staticCodecs.oneLoader()));
         }
         if (props.isEmpty()) {
-            return gate("no props");
+            return gate(staticCodecs, delegate.handledType(), "no props");
         }
         boolean includeByDefault = ctxt.isEnabled(MapperFeature.DEFAULT_VIEW_INCLUSION);
         // A @JsonTypeId property replaces the resolver-computed type id, which
         // the generated serializeWithType does not model; such beans keep the
         // base class's whole-call forwarding for typed writes.
         boolean nativePolyWrites = !hasTypeId;
-        // null when the writer would be too large to JIT-compile.
-        return WriterCodegen.generate(beanClass, props, delegate,
+        // STATIC: the writer from staticCodecs, or null (stock). HIDDEN: null
+        // when the writer would be too large to JIT-compile.
+        return staticCodecs.writer(beanClass, props, delegate,
                 viewStrategy(beanProps, filtered, props, includeByDefault), includeByDefault,
                 nativePolyWrites);
     }
@@ -213,59 +240,93 @@ final class BBWriterFactory
     // A generated arm writes the value directly, so every per-property
     // feature of BeanPropertyWriter.serializeAsProperty that it skips must be
     // absent: a value type serializer (polymorphic values, default typing),
-    // an applied view, suppression of nulls or values, and, for values that
-    // can be null, a null serializer other than the default one (the arm
-    // writes JSON null itself).
-    private static GenWProp classify(PropertyWriter writer) {
+    // an applied view, suppression of values, and, for values that can be
+    // null, a null serializer other than the default one (the arm writes JSON
+    // null itself, or nothing when nulls are suppressed).
+    // beanClass: STATIC linkage, which links the member (StaticLinkage)
+    // instead of unreflecting it; null for a writer generated at run time.
+    private static GenWProp classify(PropertyWriter writer, Class<?> beanClass,
+            boolean oneLoader) {
         if (writer.getClass() != BeanPropertyWriter.class) {
-            return stock(writer);
+            return stock(writer, writer.getClass().getName());
         }
         BeanPropertyWriter bpw = (BeanPropertyWriter) writer;
-        if (bpw.willSuppressNulls() || bpw.getSuppressableValue() != null
-                || bpw.getTypeSerializer() != null || bpw.getApplyView() != null) {
-            return stock(writer);
+        if (bpw.getSuppressableValue() != null) {
+            return stock(writer, "inclusion depends on the value");
+        }
+        if (bpw.getTypeSerializer() != null) {
+            return stock(writer, "polymorphic value");
+        }
+        if (bpw.getApplyView() != null) {
+            return stock(writer, "applied view");
         }
         Class<?> raw;
-        MethodHandle handle;
+        MethodHandle handle = null;
+        Link link = null;
         try {
             if (bpw.getMember() instanceof AnnotatedMethod am
                     && am.getAnnotated() != null
                     && am.getAnnotated().getParameterCount() == 0) {
                 Method getter = am.getAnnotated();
                 raw = getter.getReturnType();
-                handle = MemberHandles.getter(getter);
+                if (beanClass == null) {
+                    handle = MemberHandles.getter(getter);
+                } else {
+                    link = StaticLinkage.getter(getter, beanClass, oneLoader);
+                }
             } else if (bpw.getMember() instanceof AnnotatedField af
                     && af.getAnnotated() != null
                     && !Modifier.isStatic(af.getAnnotated().getModifiers())) {
                 Field field = af.getAnnotated();
                 raw = field.getType();
-                handle = MemberHandles.fieldGetter(field);
+                if (beanClass == null) {
+                    handle = MemberHandles.fieldGetter(field);
+                } else {
+                    link = StaticLinkage.fieldGet(field, beanClass, oneLoader);
+                }
             } else {
-                return stock(writer);
+                return stock(writer, NO_ACCESS);
             }
         } catch (IllegalAccessException | RuntimeException e) {
-            return stock(writer);
+            return stock(writer, NO_ACCESS);
         }
+        if (beanClass != null && link == null) {
+            return stock(writer, NO_ACCESS);
+        }
+        if (beanClass != null && !StaticLinkage.sharesTypes(link, beanClass, oneLoader)) {
+            return stock(writer, StaticCodecs.OTHER_LOADER);
+        }
+        // Stock skips a null value only when the property has no null serializer.
         ValueSerializer<Object> nullSer = bpw.getNullSerializer();
-        if (!raw.isPrimitive() && (nullSer == null
+        boolean skipNull = bpw.willSuppressNulls() && nullSer == null && !raw.isPrimitive();
+        if (!raw.isPrimitive() && !skipNull && (nullSer == null
                 || nullSer.getClass() != NullSerializer.class)) {
-            return stock(writer);
+            return stock(writer, "custom null serializer");
         }
         ValueSerializer<Object> valueSer = bpw.getSerializer();
-        if (valueSer instanceof GeneratedWriterBase child && !raw.isPrimitive()) {
-            return new GenWProp(WKind.CHILD, writer, bpw.getSerializedName(), child, handle);
+        // STATIC: any bean serializer (as in BBReaderFactory.withValueKind).
+        if (!raw.isPrimitive() && ((beanClass == null) ? valueSer instanceof GeneratedWriterBase
+                : valueSer instanceof BeanSerializerBase)) {
+            return new GenWProp(WKind.CHILD, writer, bpw.getSerializedName(),
+                    valueSer, handle, link, skipNull, null);
         }
         WKind kind = scalarKind(raw);
         if (kind == null || valueSer == null
-                || valueSer.getClass() != STOCK_SCALAR_SERS.get(kind)) {
-            return stock(writer);
+                || valueSer.getClass() != STOCK_SCALAR_SERS.get(kind) || skipNull) {
+            return raw.isPrimitive() ? stock(writer, raw.getName() + " value written by "
+                            + (valueSer == null ? "no serializer" : valueSer.getClass().getName()))
+                    : new GenWProp(WKind.VALUE, writer, bpw.getSerializedName(), valueSer,
+                            handle, link, skipNull, null);
         }
-        return new GenWProp(kind, writer, bpw.getSerializedName(), null, handle);
+        return new GenWProp(kind, writer, bpw.getSerializedName(), null, handle, link, false,
+                null);
     }
 
-    private static GenWProp stock(PropertyWriter writer) {
-        CodegenDebug.log(() -> "writer prop stock: " + writer.getName());
-        return new GenWProp(WKind.STOCK, writer, null, null, null);
+    private static final String NO_ACCESS = StaticCodecs.NO_GETTER;
+
+    private static GenWProp stock(PropertyWriter writer, String reason) {
+        CodegenDebug.log(() -> "writer prop stock: " + writer.getName() + ": " + reason);
+        return new GenWProp(WKind.STOCK, writer, null, null, null, null, false, reason);
     }
 
     private static WKind scalarKind(Class<?> raw) {
@@ -277,6 +338,9 @@ final class BBWriterFactory
         }
         if (raw == long.class) {
             return WKind.LONG;
+        }
+        if (raw == double.class) {
+            return WKind.DOUBLE;
         }
         if (raw == boolean.class) {
             return WKind.BOOLEAN;

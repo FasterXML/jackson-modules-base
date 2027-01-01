@@ -74,7 +74,10 @@ public class BBCodecScalarSerializerKindTest extends BlackbirdTestBase
             ObjectMapper module = mapperBuilder().addModule(custom).build();
             String desc = type.getName() + " property, " + ser.getClass().getSimpleName();
             _assertSameOutcome(vanilla, module, bean, desc);
-            assertEquals("x=" + (ser.getClass() == ownSer ? ownKind : "STOCK"),
+            // Another serializer than the own one: called for the value, or, for
+            // a primitive, left to the stock property.
+            String otherKind = type.isPrimitive() ? "STOCK" : "VALUE";
+            assertEquals("x=" + (ser.getClass() == ownSer ? ownKind : otherKind),
                     assertGeneratedWriter(module, bean.getClass()), desc);
         }
     }

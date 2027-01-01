@@ -115,8 +115,8 @@ public class BBCodecGenericRecordTest extends BlackbirdTestBase
     }
 
     @Test
-    public void testNonCanonicalCreatorStaysStock() throws Exception {
-        assertStockReader(MAPPER, Narrowed.class);
+    public void testNonCanonicalCreatorIsUsed() throws Exception {
+        assertGeneratedReader(MAPPER, Narrowed.class);
         assertEquals(new Narrowed((Object) "ctor:x", (Object) "ctor:y"),
                 read("{\"a\":\"x\",\"b\":\"y\"}", Narrowed.class));
     }

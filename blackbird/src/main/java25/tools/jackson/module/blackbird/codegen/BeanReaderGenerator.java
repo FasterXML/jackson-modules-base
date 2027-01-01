@@ -17,11 +17,15 @@ import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
+import tools.jackson.core.SerializableString;
+import tools.jackson.core.io.SerializedString;
 import tools.jackson.core.sym.PropertyNameMatcher;
 import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.DeserializationFeature;
@@ -35,6 +39,7 @@ import tools.jackson.databind.deser.bean.BeanPropertyMap;
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
 import tools.jackson.databind.deser.impl.NullsConstantProvider;
 import tools.jackson.databind.util.ClassUtil;
+import tools.jackson.module.blackbird.internal.CodecArguments;
 import tools.jackson.module.blackbird.codegen.ReaderCodegen.GenProp;
 import tools.jackson.module.blackbird.codegen.ReaderCodegen.Kind;
 import tools.jackson.module.blackbird.codegen.ReaderCodegen.Mode;
@@ -87,6 +92,7 @@ final class BeanReaderGenerator
     private static final MethodTypeDesc MTD_GET_STRING = MethodTypeDesc.of(ConstantDescs.CD_String);
     private static final MethodTypeDesc MTD_GET_INT = MethodTypeDesc.of(ConstantDescs.CD_int);
     private static final MethodTypeDesc MTD_GET_LONG = MethodTypeDesc.of(ConstantDescs.CD_long);
+    private static final MethodTypeDesc MTD_GET_DOUBLE = MethodTypeDesc.of(ConstantDescs.CD_double);
     private static final MethodTypeDesc MTD_GET_BOOLEAN = MethodTypeDesc.of(ConstantDescs.CD_boolean);
     private static final MethodTypeDesc MTD_ASSIGN_CURRENT =
             MethodTypeDesc.of(ConstantDescs.CD_void, CD_OBJECT);
@@ -115,14 +121,16 @@ final class BeanReaderGenerator
             ConstantDescs.CD_void, CD_DESER_CONTEXT, CD_OBJECT);
     private static final MethodTypeDesc MTD_HANDLE_UNKNOWN = MethodTypeDesc.of(
             ConstantDescs.CD_void, CD_JSON_PARSER, CD_DESER_CONTEXT, CD_OBJECT);
-    private static final MethodTypeDesc MTD_RECORD_UNKNOWN = MethodTypeDesc.of(
+    private static final MethodTypeDesc MTD_CREATOR_UNKNOWN = MethodTypeDesc.of(
             CD_OBJECT, CD_JSON_PARSER, CD_DESER_CONTEXT, CD_OBJECT);
-    private static final MethodTypeDesc MTD_RECORD_FINISH = MethodTypeDesc.of(
+    private static final MethodTypeDesc MTD_CREATOR_FINISH = MethodTypeDesc.of(
             CD_OBJECT, CD_DESER_CONTEXT, CD_OBJECT, CD_OBJECT, CD_OBJECT);
-    private static final MethodTypeDesc MTD_RECORD_BUILD = MethodTypeDesc.of(CD_OBJECT,
+    private static final MethodTypeDesc MTD_CREATOR_BUILD = MethodTypeDesc.of(CD_OBJECT,
             CD_JSON_PARSER, CD_DESER_CONTEXT, ConstantDescs.CD_long,
-            CD_OBJECT.arrayType(), CD_THROWABLE);
-    private static final MethodTypeDesc MTD_RECORD_FORWARD_REF = MethodTypeDesc.of(CD_OBJECT,
+            CD_OBJECT.arrayType(), CD_THROWABLE, CD_OBJECT, CD_OBJECT);
+    private static final MethodTypeDesc MTD_RAW_ABSENT_VALUE = MethodTypeDesc.of(
+            Descs.of(RuntimeException.class), CD_OBJECT);
+    private static final MethodTypeDesc MTD_CREATOR_FORWARD_REF = MethodTypeDesc.of(CD_OBJECT,
             CD_DESER_CONTEXT, CD_SETTABLE_PROP, CD_FORWARD_REF, CD_OBJECT);
     private static final MethodTypeDesc MTD_CREATION_FAILURE =
             MethodTypeDesc.of(CD_OBJECT, CD_DESER_CONTEXT, CD_THROWABLE);
@@ -160,22 +168,164 @@ final class BeanReaderGenerator
         return (plan.mode() == Mode.BUILDER) ? CD_BUILDER_BASE : CD_READER_BASE;
     }
 
-    // A record whose methods are too large with the absent-value fill (see
-    // buildRecordDeserialize) gets a codec without it: a missing component
-    // then takes the stock creator.
-    static byte[] emit(ReaderCodegen.Plan plan) {
-        byte[] bytes = withinSizeLimit(build(plan, true));
-        if (bytes == null && plan.mode() == Mode.RECORD) {
-            bytes = withinSizeLimit(build(plan, false));
+    // Bound while a STATIC class is emitted, unbound for HIDDEN: only ldcData
+    // and the member-access sites ask which linkage they emit.
+    static final ScopedValue<StaticTarget> STATIC_TARGET = ScopedValue.newInstance();
+
+    // casts: the cast methods that the class needs, by the type they cast to.
+    record StaticTarget(ClassDesc thisClass, StaticLinkage.Form form,
+            Map<ClassDesc, String> casts) {
+        StaticTarget(ClassDesc thisClass, StaticLinkage.Form form) {
+            this(thisClass, form, new LinkedHashMap<>());
         }
-        return bytes;
+    }
+
+    private static final ClassDesc CD_SERIALIZABLE_STRING = Descs.of(SerializableString.class);
+    private static final ClassDesc CD_SERIALIZED_STRING = Descs.of(SerializedString.class);
+    private static final MethodTypeDesc MTD_SERIALIZED_STRING =
+            MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String);
+    private static final ClassDesc CD_CODEC_ARGS = Descs.of(CodecArguments.class);
+    private static final MethodTypeDesc MTD_STATIC_CTOR =
+            MethodTypeDesc.of(ConstantDescs.CD_void, CD_CODEC_ARGS);
+    private static final MethodTypeDesc MTD_ARGS_DATA =
+            MethodTypeDesc.of(CD_OBJECT, ConstantDescs.CD_int);
+
+    static StaticTarget staticTarget() {
+        // orElse(null) throws NPE in JDK 25.
+        return STATIC_TARGET.isBound() ? STATIC_TARGET.get() : null;
+    }
+
+    static byte[] emitIn(String className, StaticLinkage.Form form,
+            java.util.function.Supplier<byte[]> build) {
+        if (form == null) {
+            // A HIDDEN emission nested in a STATIC one must not see its target.
+            return (staticTarget() == null) ? build.get()
+                    : ScopedValue.where(STATIC_TARGET, (StaticTarget) null).call(build::get);
+        }
+        return ScopedValue.where(STATIC_TARGET,
+                new StaticTarget(ClassDesc.of(className), form)).call(build::get);
+    }
+
+    // A STATIC class is of Java 25 whatever JDK bakes it. Its data fields,
+    // and a constructor that passes the named CodecArguments accessors to the
+    // base constructor, then fills the fields from CodecArguments.data(index).
+    // Property names are static final fields.
+    static void emitStaticConstructor(java.lang.classfile.ClassBuilder clb, StaticTarget t,
+            ClassDesc base, MethodTypeDesc baseCtor, String... accessors) {
+        clb.withVersion(ClassFile.JAVA_25_VERSION, 0);
+        StaticLinkage.Form form = t.form();
+        for (int k = 0; k < form.fieldNames().size(); k++) {
+            clb.withField(form.fieldNames().get(k), form.fieldTypes().get(k),
+                    ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+        }
+        if (!form.names().isEmpty()) {
+            for (String field : form.names().keySet()) {
+                clb.withField(field, CD_SERIALIZABLE_STRING,
+                        ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL);
+            }
+            clb.withMethodBody(ConstantDescs.CLASS_INIT_NAME, ConstantDescs.MTD_void,
+                    ClassFile.ACC_STATIC, cob -> {
+                        form.names().forEach((field, name) -> cob.new_(CD_SERIALIZED_STRING).dup()
+                                .loadConstant(name)
+                                .invokespecial(CD_SERIALIZED_STRING, ConstantDescs.INIT_NAME,
+                                        MTD_SERIALIZED_STRING)
+                                .putstatic(t.thisClass(), field, CD_SERIALIZABLE_STRING));
+                        cob.return_();
+                    });
+        }
+        clb.withMethod(ConstantDescs.INIT_NAME, MTD_STATIC_CTOR, ClassFile.ACC_PUBLIC,
+                mb -> mb.with(params("args")).withCode(cob -> {
+                    cob.aload(0);
+                    for (int i = 0; i < accessors.length; i++) {
+                        cob.aload(1).invokevirtual(CD_CODEC_ARGS, accessors[i],
+                                MethodTypeDesc.of(baseCtor.parameterType(i)));
+                    }
+                    cob.invokespecial(base, ConstantDescs.INIT_NAME, baseCtor);
+                    for (int k = 0; k < form.fieldNames().size(); k++) {
+                        ClassDesc type = form.fieldTypes().get(k);
+                        cob.aload(0).aload(1);
+                        cob.loadConstant(k);
+                        cob.invokevirtual(CD_CODEC_ARGS, "data", MTD_ARGS_DATA);
+                        cob.checkcast(type);
+                        cob.putfield(t.thisClass(), form.fieldNames().get(k), type);
+                    }
+                    cob.return_();
+                }));
+    }
+
+    // The cast an erased handle's asType does, with its message ("Cannot cast
+    // X to Y", from Class.cast, as stock and HIDDEN report; a bare checkcast
+    // has the JVM's). In a method of its own (see emitCasts): each property
+    // has one, and its bytes count towards the size limit of a wide bean.
+    static void castAsHandle(CodeBuilder cob, ClassDesc type) {
+        StaticTarget target = staticTarget();
+        String name = target.casts().computeIfAbsent(type,
+                t -> "cast$" + target.casts().size());
+        cob.invokestatic(target.thisClass(), name, MethodTypeDesc.of(type, CD_OBJECT));
+    }
+
+    // The methods that castAsHandle calls, after all code that calls it.
+    static void emitCasts(java.lang.classfile.ClassBuilder clb, StaticTarget target) {
+        target.casts().forEach((type, name) -> clb.withMethodBody(name,
+                MethodTypeDesc.of(type, CD_OBJECT),
+                ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, cob -> cob
+                        .loadConstant(type).aload(0)
+                        .invokevirtual(ConstantDescs.CD_Class, "cast",
+                                MethodTypeDesc.of(CD_OBJECT, CD_OBJECT))
+                        .checkcast(type) // only types the value
+                        .areturn()));
+    }
+
+    // A null receiver fails as in the handle: an NPE without a helpful message.
+    static void castReceiver(CodeBuilder cob, ClassDesc owner) {
+        cob.invokestatic(Descs.of(java.util.Objects.class), "requireNonNull",
+                MethodTypeDesc.of(CD_OBJECT, CD_OBJECT));
+        castAsHandle(cob, owner);
+    }
+
+    // A member call or field access on the receiver on the stack, already cast
+    // to the owner (it may be whatever a custom instantiator produced).
+    static void emitAccess(CodeBuilder cob, StaticLinkage.Link link) {
+        switch (link.op()) {
+            case INVOKE -> {
+                if (link.ownerInterface()) {
+                    cob.invokeinterface(link.owner(), link.name(), link.methodType());
+                } else {
+                    cob.invokevirtual(link.owner(), link.name(), link.methodType());
+                }
+            }
+            case GET_FIELD -> cob.getfield(link.owner(), link.name(), link.fieldType());
+            case PUT_FIELD -> cob.putfield(link.owner(), link.name(), link.fieldType());
+            case NEW, INVOKE_STATIC -> throw new IllegalStateException(
+                    link.op() + " is not an access");
+        }
+    }
+
+    // A bean-specific reference type leaves the stack as Object, as from an
+    // erased handle: stack map frames then never name a bean class, so they
+    // need no class hierarchy (which the plan key does not cover).
+    static void eraseReference(CodeBuilder cob, ClassDesc type) {
+        if (!type.isPrimitive() && !type.equals(CD_OBJECT)) {
+            cob.checkcast(CD_OBJECT);
+        }
+    }
+
+    // Null when a method is over the size limit. Without the absent-value fill
+    // (see buildCreatorDeserialize), a missing component takes the stock creator.
+    static byte[] emit(ReaderCodegen.Plan plan) {
+        return emitIn(plan.className(), plan.staticForm(),
+                () -> withinSizeLimit(build(plan, plan.fillAbsent())));
     }
 
     // The generated class, or null when one of its methods is too large for
     // the JIT (see ClassFileEmitters.MAX_METHOD_BYTES); measured on the
-    // emitted bytes rather than estimated.
+    // emitted bytes rather than estimated. Initializers run once per codec,
+    // so they need no JIT.
     static byte[] withinSizeLimit(byte[] bytes) {
         for (MethodModel method : ClassFile.of().parse(bytes).methods()) {
+            if (method.methodName().stringValue().startsWith("<")) {
+                continue;
+            }
             Optional<CodeAttribute> code = method.findAttribute(Attributes.code());
             if (code.isPresent()
                     && code.get().codeLength() > ClassFileEmitters.MAX_METHOD_BYTES) {
@@ -189,18 +339,25 @@ final class BeanReaderGenerator
         ClassDesc thisClass = ClassDesc.of(plan.className());
         ClassDesc base = baseOf(plan);
         MethodTypeDesc ctor = (plan.mode() == Mode.BUILDER) ? MTD_BUILDER_CTOR : MTD_READER_CTOR;
+        StaticTarget target = staticTarget();
         return CLASS_FILE.build(thisClass, clb -> {
             clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
             clb.withSuperclass(base);
-            clb.withMethod(ConstantDescs.INIT_NAME, ctor, ClassFile.ACC_PUBLIC,
-                    mb -> mb.with(params("src", "beanProperties", "layout"))
-                            .withCode(cob -> cob.aload(0).aload(1).aload(2).aload(3)
-                                    .invokespecial(base, ConstantDescs.INIT_NAME, ctor)
-                                    .return_()));
+            if (target == null) {
+                clb.withMethod(ConstantDescs.INIT_NAME, ctor, ClassFile.ACC_PUBLIC,
+                        mb -> mb.with(params("src", "beanProperties", "layout"))
+                                .withCode(cob -> cob.aload(0).aload(1).aload(2).aload(3)
+                                        .invokespecial(base, ConstantDescs.INIT_NAME, ctor)
+                                        .return_()));
+            } else {
+                emitStaticConstructor(clb, target, base, ctor,
+                        (plan.mode() == Mode.BUILDER) ? "builderSource" : "readerSource",
+                        "beanProperties", plan.layoutAccessor());
+            }
             clb.withMethod("deserialize", MTD_DESERIALIZE, ClassFile.ACC_PUBLIC,
                     mb -> mb.with(params("p", "ctxt")).withCode(cob -> {
-                        if (plan.mode() == Mode.RECORD) {
-                            buildRecordDeserialize(cob, plan, fillAbsent);
+                        if (plan.mode() == Mode.CREATOR) {
+                            buildCreatorDeserialize(cob, plan, fillAbsent);
                         } else {
                             buildDeserialize(cob, plan);
                         }
@@ -208,19 +365,37 @@ final class BeanReaderGenerator
             if (plan.views() == ViewStrategy.MASK) {
                 emitComputeViewMask(clb, plan.props(), plan.stockName());
             }
-            if (plan.mode() == Mode.RECORD && fillAbsent) {
+            if (plan.mode() == Mode.CREATOR && fillAbsent) {
                 for (int i = 0; i < plan.props().size(); i++) {
                     GenProp prop = plan.props().get(i);
-                    if (!prop.stock().isRequired()) {
-                        emitAbsentValueMethod(clb, i, prop.type(), plan.stockName()[i]);
+                    if (!prop.required()) {
+                        emitAbsentValueMethod(clb, base, i, prop.type(), plan.stockName()[i]);
                     }
                 }
+            }
+            if (target != null) {
+                emitCasts(clb, target);
             }
         });
     }
 
+    // HIDDEN: a condy on the class data entry. STATIC: the field holding it.
     static void ldcData(CodeBuilder cob, String name, ClassDesc type) {
-        cob.ldc(Descs.classDataEntry(name, type));
+        StaticTarget target = staticTarget();
+        if (target == null) {
+            cob.ldc(Descs.classDataEntry(name, type));
+            return;
+        }
+        if (target.form().names().containsKey(name)) {
+            cob.getstatic(target.thisClass(), name, type);
+            return;
+        }
+        // A getfield of another field or type would fail when the codec runs.
+        int k = target.form().fieldNames().indexOf(name);
+        if (k < 0 || !target.form().fieldTypes().get(k).equals(type)) {
+            throw new IllegalStateException("no STATIC field " + name + " " + type);
+        }
+        cob.aload(0).getfield(target.thisClass(), name, type);
     }
 
     // Debug metadata: parameter names and named locals make dumped codecs
@@ -285,15 +460,16 @@ final class BeanReaderGenerator
     // reports or skips) and continues the loop without touching the bean.
     private static void emitArmViewCheck(CodeBuilder cob, ClassDesc base, int parser,
             int ctxt, int maskSlot,
-            int matcherSlot, int ixSlot, int armIndex, String stockName, Label loop) {
+            int matcherSlot, int ixSlot, int armIndex, String stockName, Label loop,
+            boolean stayOnName) {
         Label visible = cob.newLabel();
         IndexMaskCode.ifSet(cob, maskSlot, armIndex, visible);
-        // The fused match already advanced to the value token, so _hiddenView
+        // The current token is the value token, so _hiddenView
         // consumes the current value without advancing.
         cob.aload(0).aload(parser).aload(ctxt);
         ldcData(cob, stockName, CD_SETTABLE_PROP);
         cob.invokevirtual(base, "_hiddenView", MTD_HIDDEN_VIEW);
-        nextNameMatch(cob, parser, matcherSlot, ixSlot);
+        nextNameMatch(cob, parser, matcherSlot, ixSlot, stayOnName);
         cob.goto_(loop);
         cob.labelBinding(visible);
     }
@@ -364,7 +540,7 @@ final class BeanReaderGenerator
         Label[] storeEnd = new Label[props.size()];
         boolean anyStore = false;
         for (int i = 0; i < props.size(); i++) {
-            if (props.get(i).handle() != null) {
+            if (plan.hasStore(i)) {
                 storeStart[i] = cob.newLabel();
                 storeEnd[i] = cob.newLabel();
                 cob.exceptionCatch(storeStart[i], storeEnd[i], storeHandler, CD_EXCEPTION);
@@ -391,8 +567,15 @@ final class BeanReaderGenerator
             Label ctorEnd = cob.newLabel();
             cob.exceptionCatch(ctorStart, ctorEnd, ctorHandler, CD_EXCEPTION);
             cob.labelBinding(ctorStart);
-            ldcData(cob, "constructor", ConstantDescs.CD_MethodHandle);
-            cob.invokevirtual(ConstantDescs.CD_MethodHandle, "invokeExact", MTD_NEW_INSTANCE);
+            if (staticTarget() == null) {
+                ldcData(cob, "constructor", ConstantDescs.CD_MethodHandle);
+                cob.invokevirtual(ConstantDescs.CD_MethodHandle, "invokeExact", MTD_NEW_INSTANCE);
+            } else {
+                StaticLinkage.Link ctorLink = staticTarget().form().links().get("constructor");
+                cob.new_(ctorLink.owner()).dup();
+                cob.invokespecial(ctorLink.owner(), ConstantDescs.INIT_NAME, ctorLink.methodType());
+                eraseReference(cob, ctorLink.owner());
+            }
             cob.labelBinding(ctorEnd);
             cob.labelBinding(haveBean);
         } else {
@@ -419,7 +602,7 @@ final class BeanReaderGenerator
         Label oddToken = cob.newLabel();
         Label defaultCase = cob.newLabel();
 
-        emitFirstMatch(cob, parser, matcherSlot, ixSlot);
+        emitFirstMatch(cob, parser, matcherSlot, ixSlot, false);
         Label[] caseLabels = emitLoopHead(cob, plan, ixSlot, loop, endObject, unknown,
                 oddToken, defaultCase);
 
@@ -427,7 +610,7 @@ final class BeanReaderGenerator
             cob.labelBinding(caseLabels[i]);
             if (views == ViewStrategy.MASK) {
                 emitArmViewCheck(cob, base, parser, ctxt, maskSlot, matcherSlot, ixSlot, i,
-                        plan.stockName()[i], loop);
+                        plan.stockName()[i], loop, false);
             }
             if (inputNameSlot >= 0) {
                 emitReadInputName(cob, parser, inputNameSlot);
@@ -435,7 +618,7 @@ final class BeanReaderGenerator
             Label armEnd = beginArm(cob, plan.stockName()[i], propSlot, propHandler);
             GenProp prop = props.get(i);
             // Null exactly for STOCK arms (see ReaderCodegen.generate).
-            Store store = (prop.handle() == null) ? null
+            Store store = !plan.hasStore(i) ? null
                     : new Store(plan.handleName()[i], storeStart[i], storeEnd[i]);
             String stockName = plan.stockName()[i];
             switch (prop.kind()) {
@@ -451,8 +634,12 @@ final class BeanReaderGenerator
                 case BOOLEAN -> emitScalar(cob, beanSlot, parser, ctxt, "getBooleanValue",
                         MTD_GET_BOOLEAN, ConstantDescs.CD_boolean, stockName, builderMode,
                         store, null);
-                case CHILD -> emitChildArm(cob, beanSlot, parser, ctxt, valueSlot,
-                        plan.childName()[i], stockName, builderMode, store);
+                // An integer token goes to the stock deserializer, for its coercions.
+                case DOUBLE -> emitScalar(cob, beanSlot, parser, ctxt, "getDoubleValue",
+                        MTD_GET_DOUBLE, ConstantDescs.CD_double, stockName, builderMode,
+                        store, "VALUE_NUMBER_FLOAT");
+                case CHILD, VALUE -> emitChildArm(cob, beanSlot, parser, ctxt, valueSlot,
+                        plan.childName()[i], stockName, builderMode, store, prop.kind());
                 case STOCK ->
                     // The fused match left the value token current; the stock
                     // property consumes it.
@@ -532,6 +719,12 @@ final class BeanReaderGenerator
     // instance (see GeneratedBuilderBase._isBuilder) takes the stock call.
     private static void emitBuild(CodeBuilder cob, ClassDesc base, int ctxt, int builderSlot,
             int excSlot) {
+        StaticLinkage.Link build = (staticTarget() == null) ? null
+                : staticTarget().form().links().get("buildMethod");
+        if (staticTarget() != null && build == null) {
+            emitStockBuild(cob, base, ctxt, builderSlot);
+            return;
+        }
         Label start = cob.newLabel();
         Label end = cob.newLabel();
         Label handler = cob.newLabel();
@@ -541,9 +734,16 @@ final class BeanReaderGenerator
         cob.ifeq(notBuilder);
         cob.exceptionCatch(start, end, handler, CD_EXCEPTION);
         cob.labelBinding(start);
-        ldcData(cob, "buildMethod", ConstantDescs.CD_MethodHandle);
-        cob.aload(builderSlot);
-        cob.invokevirtual(ConstantDescs.CD_MethodHandle, "invokeExact", MTD_BUILD_INVOKE);
+        if (staticTarget() == null) {
+            ldcData(cob, "buildMethod", ConstantDescs.CD_MethodHandle);
+            cob.aload(builderSlot);
+            cob.invokevirtual(ConstantDescs.CD_MethodHandle, "invokeExact", MTD_BUILD_INVOKE);
+        } else {
+            // The build method returns a reference (BBReaderFactory).
+            cob.aload(builderSlot);
+            castReceiver(cob, build.owner());
+            emitAccess(cob, build);
+        }
         cob.labelBinding(end);
         cob.areturn();
         cob.labelBinding(handler);
@@ -552,6 +752,11 @@ final class BeanReaderGenerator
         cob.invokevirtual(base, "_buildFailure", MTD_CREATION_FAILURE);
         cob.areturn();
         cob.labelBinding(notBuilder);
+        emitStockBuild(cob, base, ctxt, builderSlot);
+    }
+
+    private static void emitStockBuild(CodeBuilder cob, ClassDesc base, int ctxt,
+            int builderSlot) {
         cob.aload(0).aload(ctxt).aload(builderSlot);
         cob.invokevirtual(base, "_finishBuild", MTD_FINISH_BUILD);
         cob.areturn();
@@ -564,6 +769,17 @@ final class BeanReaderGenerator
 
     private static void emitStore(CodeBuilder cob, Store store, int receiverSlot,
             ClassDesc erasedDesc, boolean builderMode) {
+        emitStore(cob, store, receiverSlot, erasedDesc, builderMode, true);
+    }
+
+    // valueTyped: the value on the stack already has the stored type (a
+    // scalar read); false for a child value, which is an Object.
+    private static void emitStore(CodeBuilder cob, Store store, int receiverSlot,
+            ClassDesc erasedDesc, boolean builderMode, boolean valueTyped) {
+        if (staticTarget() != null) {
+            emitStaticStore(cob, store, receiverSlot, erasedDesc, builderMode, valueTyped);
+            return;
+        }
         cob.labelBinding(store.start());
         if (builderMode) {
             cob.invokevirtual(ConstantDescs.CD_MethodHandle, "invokeExact", MethodTypeDesc.of(
@@ -585,6 +801,49 @@ final class BeanReaderGenerator
         }
     }
 
+    // The value is read before the store region (a parser failure is a
+    // property failure, as in HIDDEN); the region covers what invokeExact
+    // covers (receiver cast, value cast, access), so a ClassCastException
+    // reaches the store handler. Builder mode keeps the receiver for a void
+    // setter and takes a fluent setter's result, null-checked as in HIDDEN.
+    private static void emitStaticStore(CodeBuilder cob, Store store, int receiverSlot,
+            ClassDesc erasedDesc, boolean builderMode, boolean valueTyped) {
+        StaticLinkage.Link link = staticTarget().form().links().get(store.handleName());
+        cob.labelBinding(store.start());
+        cob.aload(receiverSlot);
+        castReceiver(cob, link.owner());
+        if (erasedDesc.equals(ConstantDescs.CD_long) || erasedDesc.equals(ConstantDescs.CD_double)) {
+            cob.dup_x2().pop();
+        } else {
+            cob.swap();
+        }
+        ClassDesc stored = link.storedType();
+        if (!valueTyped && !stored.isPrimitive() && !stored.equals(CD_OBJECT)) {
+            castAsHandle(cob, stored);
+        }
+        emitAccess(cob, link);
+        cob.labelBinding(store.end());
+        ClassDesc ret = (link.op() == StaticLinkage.Link.Op.INVOKE)
+                ? link.methodType().returnType() : ConstantDescs.CD_void;
+        if (ret.equals(ConstantDescs.CD_void)) {
+            return;
+        }
+        if (builderMode) {
+            eraseReference(cob, ret);
+            Label replace = cob.newLabel();
+            cob.dup();
+            cob.ifnonnull(replace);
+            cob.pop();
+            cob.aload(receiverSlot);
+            cob.labelBinding(replace);
+            cob.astore(receiverSlot);
+        } else if (ret.equals(ConstantDescs.CD_long) || ret.equals(ConstantDescs.CD_double)) {
+            cob.pop2();
+        } else {
+            cob.pop();
+        }
+    }
+
     // The null branch (and any other unexpected token) enters the stock
     // property with the parser on that token, which is the position its
     // deserializeAndSet expects.
@@ -594,8 +853,10 @@ final class BeanReaderGenerator
         Label useStock = cob.newLabel();
         Label done = cob.newLabel();
         emitExpectedTokenCheck(cob, parser, expectedToken, useStock);
-        ldcData(cob, store.handleName(), ConstantDescs.CD_MethodHandle);
-        cob.aload(receiverSlot);
+        if (staticTarget() == null) {
+            ldcData(cob, store.handleName(), ConstantDescs.CD_MethodHandle);
+            cob.aload(receiverSlot);
+        }
         cob.aload(parser).invokevirtual(CD_JSON_PARSER, getter, getterType);
         emitStore(cob, store, receiverSlot, erasedDesc, builderMode);
         cob.goto_(done);
@@ -604,22 +865,21 @@ final class BeanReaderGenerator
         cob.labelBinding(done);
     }
 
-    // A child bean on START_OBJECT goes to the linked child codec, anything
-    // else to the stock property. The child value passes through valueSlot so
+    // A child bean on START_OBJECT goes to the linked child codec, and any
+    // token but a null to a VALUE's deserializer, anything else to the stock
+    // property. The child value passes through valueSlot so
     // that a failing store can name its class, as stock does. A null from the
     // child codec (a null build result, or a problem handler's) gets what
     // stock deserializeAndSet gives it ([databind#2023]): skipped for a
     // skipping null provider, otherwise replaced by the provider's value.
     private static void emitChildArm(CodeBuilder cob, int receiverSlot, int parser, int ctxt,
             int valueSlot, String childName, String stockName, boolean builderMode,
-            Store store) {
+            Store store, Kind kind) {
         Label childStock = cob.newLabel();
         Label childDone = cob.newLabel();
         Label haveValue = cob.newLabel();
         // The fused match left the value token current.
-        cob.aload(parser).invokevirtual(CD_JSON_PARSER, "currentToken", MTD_NEXT_TOKEN);
-        cob.getstatic(CD_JSON_TOKEN, "START_OBJECT", CD_JSON_TOKEN);
-        cob.if_acmpne(childStock);
+        emitChildTokenCheck(cob, parser, kind, childStock);
         emitChildCall(cob, parser, ctxt, childName);
         cob.astore(valueSlot);
         cob.aload(valueSlot).ifnonnull(haveValue);
@@ -629,14 +889,27 @@ final class BeanReaderGenerator
         emitNullValue(cob, ctxt, stockName);
         cob.astore(valueSlot);
         cob.labelBinding(haveValue);
-        ldcData(cob, store.handleName(), ConstantDescs.CD_MethodHandle);
-        cob.aload(receiverSlot);
+        if (staticTarget() == null) {
+            ldcData(cob, store.handleName(), ConstantDescs.CD_MethodHandle);
+            cob.aload(receiverSlot);
+        }
         cob.aload(valueSlot);
-        emitStore(cob, store, receiverSlot, CD_OBJECT, builderMode);
+        emitStore(cob, store, receiverSlot, CD_OBJECT, builderMode, false);
         cob.goto_(childDone);
         cob.labelBinding(childStock);
         emitStockSet(cob, parser, ctxt, receiverSlot, stockName, builderMode);
         cob.labelBinding(childDone);
+    }
+
+    private static void emitChildTokenCheck(CodeBuilder cob, int parser, Kind kind, Label stock) {
+        cob.aload(parser).invokevirtual(CD_JSON_PARSER, "currentToken", MTD_NEXT_TOKEN);
+        if (kind == Kind.VALUE) {
+            cob.getstatic(CD_JSON_TOKEN, "VALUE_NULL", CD_JSON_TOKEN);
+            cob.if_acmpeq(stock);
+        } else {
+            cob.getstatic(CD_JSON_TOKEN, "START_OBJECT", CD_JSON_TOKEN);
+            cob.if_acmpne(stock);
+        }
     }
 
     private static void emitNullProvider(CodeBuilder cob, String stockName) {
@@ -652,8 +925,7 @@ final class BeanReaderGenerator
         cob.invokeinterface(CD_NULL_PROVIDER, "getNullValue", MTD_GET_NULL_VALUE);
     }
 
-    // Child codecs are reader or builder codecs; the constant receiver makes
-    // the call monomorphic either way.
+    // The constant receiver makes the call monomorphic.
     private static void emitChildCall(CodeBuilder cob, int parser, int ctxt, String childName) {
         ldcData(cob, childName, CD_VALUE_DESERIALIZER);
         cob.aload(parser).aload(ctxt);
@@ -675,15 +947,16 @@ final class BeanReaderGenerator
         }
     }
 
-    // Record mode: components collect into typed locals in canonical order.
-    // At the end of the object the canonical constructor runs directly when
+    // Creator mode: the arguments (for a record, its components) collect into
+    // typed locals in the order of the parameters.
+    // At the end of the object the constructor or factory method runs directly when
     // every component was supplied or, with fillAbsent, has its absent value
     // without the stock creator, and nothing needs stock argument handling.
     // Otherwise, and when the constructor throws, the base finishes through
-    // the stock creator (see GeneratedReaderBase._recordBuild). Names no
+    // the stock creator (see GeneratedReaderBase._creatorBuild). Names no
     // component takes are handled, or buffered and replayed against the
-    // record, the way the stock property-based loop handles them.
-    private static void buildRecordDeserialize(CodeBuilder cob, ReaderCodegen.Plan plan,
+    // bean, the way the stock property-based loop handles them.
+    private static void buildCreatorDeserialize(CodeBuilder cob, ReaderCodegen.Plan plan,
             boolean fillAbsent) {
         final ClassDesc base = CD_READER_BASE;
         final List<GenProp> props = plan.props();
@@ -701,7 +974,7 @@ final class BeanReaderGenerator
             Class<?> t = props.get(i).type();
             next += (t == long.class || t == double.class) ? 2 : 1;
             anyPrimitive |= t.isPrimitive();
-            if (props.get(i).stock().isRequired()) {
+            if (props.get(i).required()) {
                 requiredMask |= IndexMasks.bit(i);
             }
         }
@@ -766,7 +1039,10 @@ final class BeanReaderGenerator
         Label oddToken = cob.newLabel();
         Label defaultCase = cob.newLabel();
 
-        emitFirstMatch(cob, parser, matcherSlot, ixSlot);
+        // As stock's property-based loop, which reads the name before the value
+        // token: not every parser has the name at the start of an object.
+        final boolean stayOnName = inputNameSlot >= 0;
+        emitFirstMatch(cob, parser, matcherSlot, ixSlot, stayOnName);
         Label[] caseLabels = emitLoopHead(cob, plan, ixSlot, loop, endObject, unknown,
                 oddToken, defaultCase);
 
@@ -775,23 +1051,26 @@ final class BeanReaderGenerator
                 continue;
             }
             cob.labelBinding(caseLabels[i]);
+            if (stayOnName) {
+                emitReadInputName(cob, parser, inputNameSlot);
+                cob.aload(parser).invokevirtual(CD_JSON_PARSER, "nextToken", MTD_NEXT_TOKEN).pop();
+            }
             if (views == ViewStrategy.MASK) {
                 // A hidden component stays unseen and gets its absent value at
                 // the end of the object, as a stock hidden creator property does.
                 emitArmViewCheck(cob, base, parser, ctxt, maskSlot, matcherSlot, ixSlot, i,
-                        plan.stockName()[i], loop);
-            }
-            if (inputNameSlot >= 0) {
-                emitReadInputName(cob, parser, inputNameSlot);
+                        plan.stockName()[i], loop, stayOnName);
             }
             GenProp prop = props.get(i);
             // A stock component value may be a forward Object Id reference,
             // which the stock loop catches; the region registers before the
-            // arm's, so that it takes precedence.
+            // arm's, so that it takes precedence. In STATIC linkage a child
+            // arm calls the property's own deserializer, which may raise one.
             Label fwdStart = null;
             Label fwdEnd = null;
             Label fwdHandler = null;
-            if (prop.kind() == Kind.STOCK) {
+            if (prop.kind() == Kind.STOCK || prop.kind() == Kind.VALUE
+                    || (prop.kind() == Kind.CHILD && plan.staticForm() != null)) {
                 fwdStart = cob.newLabel();
                 fwdEnd = cob.newLabel();
                 fwdHandler = cob.newLabel();
@@ -802,20 +1081,23 @@ final class BeanReaderGenerator
             String stockName = plan.stockName()[i];
             ComponentLocal local = new ComponentLocal(componentSlot[i], t, rawPrimSlot, rawSlot[i], i);
             switch (prop.kind()) {
-                case STRING -> emitRecordScalar(cob, parser, ctxt, local,
+                case STRING -> emitCreatorScalar(cob, parser, ctxt, local,
                         "getString", MTD_GET_STRING, stockName, "VALUE_STRING");
-                case INT -> emitRecordScalar(cob, parser, ctxt, local,
+                case INT -> emitCreatorScalar(cob, parser, ctxt, local,
                         "getIntValue", MTD_GET_INT, stockName, "VALUE_NUMBER_INT");
-                case LONG -> emitRecordScalar(cob, parser, ctxt, local,
+                case LONG -> emitCreatorScalar(cob, parser, ctxt, local,
                         "getLongValue", MTD_GET_LONG, stockName, "VALUE_NUMBER_INT");
-                case BOOLEAN -> emitRecordScalar(cob, parser, ctxt, local,
+                case BOOLEAN -> emitCreatorScalar(cob, parser, ctxt, local,
                         "getBooleanValue", MTD_GET_BOOLEAN, stockName, null);
-                case CHILD -> {
+                case DOUBLE -> emitCreatorScalar(cob, parser, ctxt, local,
+                        "getDoubleValue", MTD_GET_DOUBLE, stockName, "VALUE_NUMBER_FLOAT");
+                case CHILD, VALUE -> {
                     Label childStock = cob.newLabel();
                     Label childDone = cob.newLabel();
-                    cob.aload(parser).invokevirtual(CD_JSON_PARSER, "currentToken", MTD_NEXT_TOKEN);
-                    cob.getstatic(CD_JSON_TOKEN, "START_OBJECT", CD_JSON_TOKEN);
-                    cob.if_acmpne(childStock);
+                    if (fwdStart != null) {
+                        cob.labelBinding(fwdStart);
+                    }
+                    emitChildTokenCheck(cob, parser, prop.kind(), childStock);
                     emitChildCall(cob, parser, ctxt, plan.childName()[i]);
                     cob.astore(componentSlot[i]);
                     // A null child value: the null provider's value, as stock
@@ -827,6 +1109,9 @@ final class BeanReaderGenerator
                     cob.labelBinding(childStock);
                     emitStockValueToLocal(cob, parser, ctxt, local, stockName);
                     cob.labelBinding(childDone);
+                    if (fwdEnd != null) {
+                        cob.labelBinding(fwdEnd);
+                    }
                 }
                 case STOCK -> {
                     cob.labelBinding(fwdStart);
@@ -836,7 +1121,7 @@ final class BeanReaderGenerator
             }
             cob.labelBinding(armEnd);
             IndexMaskCode.setBit(cob, seenSlot, i);
-            nextNameMatch(cob, parser, matcherSlot, ixSlot);
+            nextNameMatch(cob, parser, matcherSlot, ixSlot, stayOnName);
             cob.goto_(loop);
             if (fwdHandler != null) {
                 // The component is assigned null, as in stock.
@@ -844,7 +1129,7 @@ final class BeanReaderGenerator
                 cob.astore(excSlot);
                 cob.aload(0).aload(ctxt).aload(propSlot).aload(excSlot)
                    .checkcast(CD_FORWARD_REF).aload(referringsSlot);
-                cob.invokevirtual(base, "_recordForwardRef", MTD_RECORD_FORWARD_REF);
+                cob.invokevirtual(base, "_creatorForwardRef", MTD_CREATOR_FORWARD_REF);
                 cob.astore(referringsSlot);
                 if (t.isPrimitive()) {
                     cob.aconst_null().astore(rawSlot[i]);
@@ -895,21 +1180,24 @@ final class BeanReaderGenerator
                     Class<?> t = props.get(i).type();
                     Label present = cob.newLabel();
                     IndexMaskCode.ifSet(cob, seenSlot, i, present);
-                    cob.aload(ctxt);
-                    cob.invokestatic(thisClass, absentMethodName(i), absentMethodType(t));
+                    if (staticTarget() == null) {
+                        cob.aload(ctxt);
+                        cob.invokestatic(thisClass, absentMethodName(i), absentMethodType(t));
+                    } else {
+                        cob.aload(0).aload(ctxt);
+                        cob.invokevirtual(thisClass, absentMethodName(i), absentMethodType(t));
+                    }
                     storeLocal(cob, t, componentSlot[i]);
-                    // If a later component fails, the stock creator must not
-                    // ask for this component's absent value a second time.
+                    // The stock creator must not ask for this absent value a
+                    // second time.
                     IndexMaskCode.setBit(cob, seenSlot, i);
                     cob.labelBinding(present);
                 }
                 cob.labelBinding(fillEnd);
                 cob.goto_(complete);
-                // An absent value threw, or is not the exact wrapper of a
-                // primitive component: stock handles it and any remaining
-                // absent components.
+                // _creatorBuild tells this from a failure of the constructor.
                 cob.labelBinding(fillHandler);
-                cob.pop();
+                cob.astore(pendingSlot);
                 cob.goto_(slow);
             }
         }
@@ -931,15 +1219,42 @@ final class BeanReaderGenerator
         Label ctorHandler = cob.newLabel();
         cob.exceptionCatch(ctorStart, ctorEnd, ctorHandler, CD_EXCEPTION);
         cob.labelBinding(ctorStart);
-        ldcData(cob, "constructor", ConstantDescs.CD_MethodHandle);
-        ClassDesc[] paramDescs = new ClassDesc[n];
-        for (int i = 0; i < n; i++) {
-            Class<?> t = props.get(i).type();
-            paramDescs[i] = t.isPrimitive() ? Descs.of(t) : CD_OBJECT;
-            loadLocal(cob, t, componentSlot[i]);
+        if (staticTarget() == null) {
+            ldcData(cob, "constructor", ConstantDescs.CD_MethodHandle);
+            ClassDesc[] paramDescs = new ClassDesc[n];
+            for (int i = 0; i < n; i++) {
+                Class<?> t = props.get(i).type();
+                paramDescs[i] = t.isPrimitive() ? Descs.of(t) : CD_OBJECT;
+                loadLocal(cob, t, componentSlot[i]);
+            }
+            cob.invokevirtual(ConstantDescs.CD_MethodHandle, "invokeExact",
+                    MethodTypeDesc.of(CD_OBJECT, paramDescs));
+        } else {
+            // The casts the erased handle does, inside the same region.
+            StaticLinkage.Link ctorLink = staticTarget().form().links().get("constructor");
+            boolean isNew = ctorLink.op() == StaticLinkage.Link.Op.NEW;
+            if (isNew) {
+                cob.new_(ctorLink.owner()).dup();
+            }
+            for (int i = 0; i < n; i++) {
+                Class<?> t = props.get(i).type();
+                ClassDesc param = ctorLink.methodType().parameterType(i);
+                if (t.isPrimitive() || param.equals(CD_OBJECT)) {
+                    loadLocal(cob, t, componentSlot[i]);
+                } else {
+                    cob.aload(componentSlot[i]);
+                    castAsHandle(cob, param);
+                }
+            }
+            if (isNew) {
+                cob.invokespecial(ctorLink.owner(), ConstantDescs.INIT_NAME, ctorLink.methodType());
+                eraseReference(cob, ctorLink.owner());
+            } else {
+                cob.invokestatic(ctorLink.owner(), ctorLink.name(), ctorLink.methodType(),
+                        ctorLink.ownerInterface());
+                eraseReference(cob, ctorLink.methodType().returnType());
+            }
         }
-        cob.invokevirtual(ConstantDescs.CD_MethodHandle, "invokeExact",
-                MethodTypeDesc.of(CD_OBJECT, paramDescs));
         cob.labelBinding(ctorEnd);
         cob.astore(beanSlot);
         cob.goto_(finish);
@@ -972,31 +1287,31 @@ final class BeanReaderGenerator
             }
             cob.aastore();
         }
-        cob.aload(pendingSlot);
-        cob.invokevirtual(base, "_recordBuild", MTD_RECORD_BUILD);
-        cob.astore(beanSlot);
+        cob.aload(pendingSlot).aload(referringsSlot).aload(unknownSlot);
+        cob.invokevirtual(base, "_creatorBuild", MTD_CREATOR_BUILD);
+        cob.areturn();
         cob.labelBinding(finish);
         // Forward references and buffered unknown properties, in stock's
-        // order (see _recordFinish); neither on the common path.
+        // order (see _creatorFinish); neither on the common path.
         Label finishRest = cob.newLabel();
         Label finished = cob.newLabel();
         cob.aload(referringsSlot).ifnonnull(finishRest);
         cob.aload(unknownSlot).ifnull(finished);
         cob.labelBinding(finishRest);
         cob.aload(0).aload(ctxt).aload(beanSlot).aload(referringsSlot).aload(unknownSlot);
-        cob.invokevirtual(base, "_recordFinish", MTD_RECORD_FINISH);
+        cob.invokevirtual(base, "_creatorFinish", MTD_CREATOR_FINISH);
         cob.astore(beanSlot);
         cob.labelBinding(finished);
         cob.aload(beanSlot).areturn();
 
         cob.labelBinding(unknown);
         cob.aload(0).aload(parser).aload(ctxt).aload(unknownSlot);
-        cob.invokevirtual(base, "_recordUnknown", MTD_RECORD_UNKNOWN);
+        cob.invokevirtual(base, "_creatorUnknown", MTD_CREATOR_UNKNOWN);
         cob.astore(unknownSlot);
-        nextNameMatch(cob, parser, matcherSlot, ixSlot);
+        nextNameMatch(cob, parser, matcherSlot, ixSlot, stayOnName);
         cob.goto_(loop);
 
-        // As stock's property-based loop: the record is only built at END_OBJECT,
+        // As stock's property-based loop: the bean is only built at END_OBJECT,
         // any other token gets reported.
         cob.labelBinding(oddToken);
         cob.aload(0).aload(parser).aload(ctxt).aconst_null()
@@ -1011,7 +1326,7 @@ final class BeanReaderGenerator
         cob.localVariable(ctxt, "ctxt", CD_DESER_CONTEXT, scopeStart, scopeEnd);
         for (int i = 0; i < n; i++) {
             Class<?> t = props.get(i).type();
-            // Record component names: Java identifiers, unlike JSON names.
+            // Java identifiers, unlike JSON names.
             cob.localVariable(componentSlot[i], plan.localNames()[i],
                     t.isPrimitive() ? Descs.of(t) : CD_OBJECT, scopeStart, scopeEnd);
         }
@@ -1024,7 +1339,7 @@ final class BeanReaderGenerator
         cob.localVariable(excSlot, "e", CD_THROWABLE, scopeStart, scopeEnd);
         cob.localVariable(unknownSlot, "unknown", CD_OBJECT, scopeStart, scopeEnd);
         cob.localVariable(beanSlot, "bean", CD_OBJECT, scopeStart, scopeEnd);
-        cob.localVariable(pendingSlot, "ctorFailure", CD_THROWABLE, scopeStart, scopeEnd);
+        cob.localVariable(pendingSlot, "failure", CD_THROWABLE, scopeStart, scopeEnd);
         cob.localVariable(referringsSlot, "referrings", CD_OBJECT, scopeStart, scopeEnd);
         if (inputNameSlot >= 0) {
             cob.localVariable(inputNameSlot, "inputName", ConstantDescs.CD_String,
@@ -1035,12 +1350,12 @@ final class BeanReaderGenerator
         }
     }
 
-    // A record component local: its slot and type, and (primitive components
+    // The local of a creator argument: its slot and type, and (primitive components
     // only) its raw-value slot and its bit in the rawPrimitives mask.
     private record ComponentLocal(int slot, Class<?> type, int rawPrimSlot, int rawSlot,
             int index) {}
 
-    private static void emitRecordScalar(CodeBuilder cob, int parser, int ctxt,
+    private static void emitCreatorScalar(CodeBuilder cob, int parser, int ctxt,
             ComponentLocal local, String getter, MethodTypeDesc getterType, String stockName,
             String expectedToken) {
         Label useStock = cob.newLabel();
@@ -1091,25 +1406,27 @@ final class BeanReaderGenerator
         cob.labelBinding(done);
     }
 
-    // The absent-value method of record component i: the component's absent
+    // The absent-value method of creator argument i: the component's absent
     // value, as stock computes it for a missing creator property, from the
     // null provider, else from the value deserializer. Keep in sync with
     // databind's PropertyValueBuffer._findMissing ("Third" and "Fourth").
     // Its earlier steps (any-setter parameter, injection, required,
     // FAIL_ON_MISSING_CREATOR_PROPERTIES) never reach this method: see
-    // generateRecord and buildRecordDeserialize. One method per component
+    // generateCreator and buildCreatorDeserialize. One method per component
     // keeps each call site to one receiver class and the deserialize method
-    // small. A primitive component unboxes here, so a value that is not its
-    // exact wrapper throws (NullPointerException, ClassCastException) and
-    // the caller takes the slow path.
-    private static void emitAbsentValueMethod(ClassBuilder clb, int index, Class<?> type,
-            String stockName) {
+    // small. A primitive component unboxes here. A value that is not its exact
+    // wrapper travels to _creatorBuild in an exception. STATIC: an instance
+    // method, since the stock property is an instance field there (see ldcData).
+    private static void emitAbsentValueMethod(ClassBuilder clb, ClassDesc base, int index,
+            Class<?> type, String stockName) {
+        boolean instance = staticTarget() != null;
+        int ctxt = instance ? 1 : 0;
         clb.withMethod(absentMethodName(index), absentMethodType(type),
-                ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC,
+                ClassFile.ACC_PRIVATE | (instance ? 0 : ClassFile.ACC_STATIC),
                 mb -> mb.with(params("ctxt")).withCode(cob -> {
                     Label have = cob.newLabel();
                     emitNullProvider(cob, stockName);
-                    cob.aload(0);
+                    cob.aload(ctxt);
                     cob.invokeinterface(CD_NULL_PROVIDER, "getAbsentValue", MTD_GET_NULL_VALUE);
                     cob.dup();
                     cob.ifnonnull(have);
@@ -1117,16 +1434,21 @@ final class BeanReaderGenerator
                     ldcData(cob, stockName, CD_SETTABLE_PROP);
                     cob.invokevirtual(CD_SETTABLE_PROP, "getValueDeserializer",
                             MTD_GET_VALUE_DESER);
-                    cob.aload(0);
+                    cob.aload(ctxt);
                     cob.invokevirtual(CD_VALUE_DESERIALIZER, "getAbsentValue",
                             MTD_GET_NULL_VALUE);
                     cob.labelBinding(have);
                     if (type.isPrimitive()) {
                         ClassDesc boxDesc = Descs.of(ClassUtil.wrapperType(type));
+                        Label raw = cob.newLabel();
+                        cob.dup().instanceOf(boxDesc).ifeq(raw);
                         cob.checkcast(boxDesc);
                         cob.invokevirtual(boxDesc, type.getName() + "Value",
                                 MethodTypeDesc.of(Descs.of(type)));
                         cob.return_(TypeKind.from(type));
+                        cob.labelBinding(raw);
+                        cob.invokestatic(base, "_rawAbsentValue", MTD_RAW_ABSENT_VALUE);
+                        cob.athrow();
                     } else {
                         cob.areturn();
                     }
@@ -1256,8 +1578,8 @@ final class BeanReaderGenerator
         return armEnd;
     }
 
-    // As stock's loops: the name of the value token, which arrives after
-    // nextNameMatchAndToken has already moved past the name.
+    // As stock's loops: the POJO loop asks for the name at the value token, and
+    // the creator loop at the name.
     private static void emitReadInputName(CodeBuilder cob, int parser, int inputNameSlot) {
         cob.aload(parser).invokevirtual(CD_JSON_PARSER, "currentName", MTD_GET_STRING);
         cob.astore(inputNameSlot);
@@ -1273,7 +1595,7 @@ final class BeanReaderGenerator
         }
     }
 
-    // receiverSlot < 0 selects aconst_null (record mode: no instance yet).
+    // receiverSlot < 0 selects aconst_null (creator mode: no instance yet).
     private static void emitPropertyHandler(CodeBuilder cob, ClassDesc base, Label handler,
             int ctxt,
             int propSlot, int excSlot, int receiverSlot, int inputNameSlot) {
@@ -1297,8 +1619,15 @@ final class BeanReaderGenerator
     // property's value token, so the arms consume it directly; negative
     // results leave the stream on the name exactly as nextNameMatch does.
     private static void nextNameMatch(CodeBuilder cob, int parser, int matcherSlot, int ixSlot) {
+        nextNameMatch(cob, parser, matcherSlot, ixSlot, false);
+    }
+
+    // stayOnName: the arm reads the name of the input and then advances.
+    private static void nextNameMatch(CodeBuilder cob, int parser, int matcherSlot, int ixSlot,
+            boolean stayOnName) {
         cob.aload(parser).aload(matcherSlot)
-                .invokevirtual(CD_JSON_PARSER, "nextNameMatchAndToken", MTD_NEXT_NAME_MATCH)
+                .invokevirtual(CD_JSON_PARSER, stayOnName ? "nextNameMatch"
+                        : "nextNameMatchAndToken", MTD_NEXT_NAME_MATCH)
                 .istore(ixSlot);
     }
 
@@ -1309,20 +1638,23 @@ final class BeanReaderGenerator
     // fusing the entry itself would double-advance (the current name is
     // already consumed). Negative results stay on the name, as the unknown
     // arm expects.
-    private static void emitFirstMatch(CodeBuilder cob, int parser, int matcherSlot, int ixSlot) {
+    private static void emitFirstMatch(CodeBuilder cob, int parser, int matcherSlot, int ixSlot,
+            boolean stayOnName) {
         Label nameEntry = cob.newLabel();
         Label done = cob.newLabel();
         cob.aload(parser).invokevirtual(CD_JSON_PARSER, "currentToken", MTD_NEXT_TOKEN);
         cob.getstatic(CD_JSON_TOKEN, "PROPERTY_NAME", CD_JSON_TOKEN);
         cob.if_acmpeq(nameEntry);
-        nextNameMatch(cob, parser, matcherSlot, ixSlot);
+        nextNameMatch(cob, parser, matcherSlot, ixSlot, stayOnName);
         cob.goto_(done);
         cob.labelBinding(nameEntry);
         cob.aload(parser).aload(matcherSlot)
                 .invokevirtual(CD_JSON_PARSER, "currentNameMatch", MTD_NEXT_NAME_MATCH)
                 .istore(ixSlot);
-        cob.iload(ixSlot).iflt(done);
-        cob.aload(parser).invokevirtual(CD_JSON_PARSER, "nextToken", MTD_NEXT_TOKEN).pop();
+        if (!stayOnName) {
+            cob.iload(ixSlot).iflt(done);
+            cob.aload(parser).invokevirtual(CD_JSON_PARSER, "nextToken", MTD_NEXT_TOKEN).pop();
+        }
         cob.labelBinding(done);
     }
 

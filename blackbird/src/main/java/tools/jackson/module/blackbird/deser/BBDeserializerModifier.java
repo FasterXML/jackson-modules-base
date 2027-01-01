@@ -7,15 +7,18 @@ import tools.jackson.databind.DeserializationConfig;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.deser.ValueDeserializerModifier;
 import tools.jackson.databind.deser.bean.BeanDeserializer;
+import tools.jackson.databind.deser.bean.BeanDeserializerBase;
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
 import tools.jackson.databind.introspect.AnnotatedMember;
 import tools.jackson.databind.introspect.BeanPropertyDefinition;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
+import tools.jackson.module.blackbird.codegen.StaticCodecs;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
 import tools.jackson.module.blackbird.codegen.CodegenFallbacks;
 
 /**
- * Wraps eligible stock bean deserializers in a placeholder that generates a
- * per-bean codec at resolve time (ClassFile API hidden class). Every gate that
+ * Wraps eligible stock bean deserializers in a placeholder that gets a per-bean
+ * codec at resolve time (one it generates, or a prebaked one). Every gate that
  * fails leaves the stock deserializer in place, so behavior never changes for
  * beans the generator does not fully understand. Most gates run at resolve
  * time, on the resolved stock deserializer (see BBReaderFactory); this
@@ -25,9 +28,18 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
 {
     private static final long serialVersionUID = 1L;
 
+    // StaticCodecs.Hidden: HIDDEN linkage (generate); otherwise the source of STATIC codecs
+    private final StaticCodecs _staticCodecs;
+
     // Member access rides databind's own fixAccess (see MemberHandles), so
     // no lookup is needed.
-    public BBDeserializerModifier() { }
+    public BBDeserializerModifier() {
+        _staticCodecs = new StaticCodecs.Hidden();
+    }
+
+    public BBDeserializerModifier(StaticCodecs staticCodecs) {
+        _staticCodecs = staticCodecs;
+    }
 
     @Override
     public ValueDeserializer<?> modifyDeserializer(DeserializationConfig config,
@@ -37,11 +49,17 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
         // reflective gates can throw for exotic classes (a bean from a foreign
         // classloader with inconsistent InnerClasses metadata raises
         // IncompatibleClassChangeError from getEnclosingClass), and an
-        // acceleration modifier must never break a bean stock databind handles.
+        // acceleration modifier must not break a bean stock databind handles,
+        // except in strict mode.
         try {
             return doModify(config, beanDescRef, deserializer);
         } catch (RuntimeException | LinkageError e) {
             CodegenFallbacks.gateFailure(beanDescRef.getBeanClass(), e);
+            _staticCodecs.failed(beanDescRef.getBeanClass(), Direction.DESERIALIZER, e);
+            if (_staticCodecs.strict()) {
+                throw StaticCodecs.StrictModeException.of(beanDescRef.getBeanClass(),
+                        Direction.DESERIALIZER, e);
+            }
             return deserializer;
         }
     }
@@ -51,7 +69,10 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
     {
         if (deserializer.getClass() != BeanDeserializer.class
                 && deserializer.getClass() != BuilderBasedDeserializer.class) {
-            return skip(beanDescRef, deserializer, "not a stock bean deserializer");
+            // Databind asks for every type: only a bean loses acceleration here.
+            return (deserializer instanceof BeanDeserializerBase)
+                    ? skip(beanDescRef, deserializer, deserializer.getClass().getName())
+                    : deserializer;
         }
         if (Boolean.TRUE.equals(config.getDefaultMergeable())) {
             return skip(beanDescRef, deserializer, "mapper default mergeable");
@@ -93,15 +114,18 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
                 return skip(beanDescRef, deserializer, "property merge");
             }
         }
+        _staticCodecs.planning(config, beanDescRef, Direction.DESERIALIZER);
         if (deserializer instanceof BuilderBasedDeserializer builder) {
-            return new BBBuilderPlaceholder(builder, declaresViews);
+            return new BBBuilderPlaceholder(builder, declaresViews, _staticCodecs);
         }
-        return new BBReaderPlaceholder((BeanDeserializer) deserializer, declaresViews);
+        return new BBReaderPlaceholder((BeanDeserializer) deserializer, declaresViews,
+                _staticCodecs);
     }
 
-    private static ValueDeserializer<?> skip(BeanDescription.Supplier beanDescRef,
+    private ValueDeserializer<?> skip(BeanDescription.Supplier beanDescRef,
             ValueDeserializer<?> deserializer, String reason) {
         CodegenDebug.logSkip("reader", beanDescRef.getBeanClass(), reason);
+        _staticCodecs.gated(beanDescRef.getBeanClass(), Direction.DESERIALIZER, reason);
         return deserializer;
     }
 }

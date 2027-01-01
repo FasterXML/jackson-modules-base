@@ -22,10 +22,12 @@ JDKs.
   generated codec, a stock property inside it, or the stock (de)serializer for
   the whole bean. The checks look at the (de)serializer that the mapper uses,
   not at the placeholder that a modifier sees. The scenarios cover polymorphic
-  values, non-standard creation, property wrappers, ignoral sets, absent
-  record components, construction and setter failures, builder setters that
+  values, creators, other non-standard creation, property wrappers, ignoral
+  sets, absent record components, construction and setter failures, builder setters that
   return null, null serializers, self-references, failures with their
   reference paths, and wide beans.
+- `prebaked`: codecs generated at build time, from the generator and from
+  `javac`, and strict mode.
 - `jdk`: the packaged jar. `JdkCompatibilityTest` runs a small program
   against the jar in child JVMs, on the build JDK and on each Java 17-24 home
   listed in `-Dblackbird.test.oldJdks=<home>[,<home>]`: module discovery on the
@@ -38,6 +40,10 @@ JDKs.
   root POM. `IsolatedLoaderTest` loads Jackson and Blackbird in a class loader
   that the system class loader cannot see, as an application server or OSGi
   does.
+
+The tests run in strict mode, so that a failed generation fails a test. Tag a
+test of what stays stock after such a failure with `lenient`: the surefire
+execution of that name runs without strict mode.
 
 Some checks need the packaged jar (`mvn verify`); a build that stops before the
 package phase reads `blackbird/target/classes`, which is not a multi-release

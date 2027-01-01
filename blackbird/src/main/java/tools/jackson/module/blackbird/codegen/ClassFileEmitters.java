@@ -3,6 +3,8 @@ package tools.jackson.module.blackbird.codegen;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Locates the class-file emitters, {@code BeanReaderGenerator} and
@@ -31,10 +33,8 @@ public final class ClassFileEmitters
             MethodType.methodType(byte[].class, ReaderCodegen.Plan.class));
     private static final MethodHandle WRITER = find("BeanWriterGenerator", "emit",
             MethodType.methodType(byte[].class, WriterCodegen.Plan.class));
-    private static final MethodHandle WRITE_HELPERS = find("BeanWriterGenerator",
-            "emitWriteHelpers", MethodType.methodType(byte[].class));
 
-    private static final LinkageError INIT_FAILURE = initialize(READER, WRITER, WRITE_HELPERS);
+    private static final LinkageError INIT_FAILURE = initialize(READER, WRITER);
 
     private ClassFileEmitters() {}
 
@@ -45,8 +45,7 @@ public final class ClassFileEmitters
      * to initialize (see {@link #initFailure()}).
      */
     public static boolean available() {
-        return (READER != null) && (WRITER != null) && (WRITE_HELPERS != null)
-                && (INIT_FAILURE == null);
+        return (READER != null) && (WRITER != null) && (INIT_FAILURE == null);
     }
 
     /**
@@ -58,18 +57,75 @@ public final class ClassFileEmitters
         return INIT_FAILURE;
     }
 
-    // Both return null when a generated method is over MAX_METHOD_BYTES.
-    static byte[] emit(ReaderCodegen.Plan plan) {
-        return invoke(READER, plan);
+    /** An emitted class, and the form of the plan that it implements. */
+    record Emitted<P>(P plan, byte[] bytes) {}
+
+    // The first form of the plan whose methods are all within
+    // MAX_METHOD_BYTES, or null when none is.
+    static Emitted<ReaderCodegen.Plan> emit(ReaderCodegen.Plan plan) {
+        return emit(READER, plan.forms());
     }
 
-    static byte[] emit(WriterCodegen.Plan plan) {
-        return invoke(WRITER, plan);
+    static Emitted<WriterCodegen.Plan> emit(WriterCodegen.Plan plan) {
+        return emit(WRITER, plan.forms());
     }
 
-    // The class WriterCodegen.HELPERS_CLASS, never over MAX_METHOD_BYTES.
-    static byte[] emitWriteHelpers() {
-        return invoke(WRITE_HELPERS);
+    private static <P> Emitted<P> emit(MethodHandle emitter, List<P> forms) {
+        for (P form : forms) {
+            try {
+                byte[] bytes = invoke(emitter, form);
+                if (bytes != null) {
+                    return new Emitted<>(form, bytes);
+                }
+            } catch (IllegalArgumentException e) {
+                // Over the 64 KiB that the ClassFile API refuses
+                if (!String.valueOf(e.getMessage()).startsWith("Code length ")) {
+                    throw e;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The class of a STATIC plan, and the names of the properties that it
+     * leaves to stock, against the plan, for its size.
+     */
+    public record StaticClass(byte[] bytes, List<String> leftToStock) {}
+
+    // Null over MAX_METHOD_BYTES. Only PrebakedCodecGenerator and tests call
+    // it: no run-time path reaches it.
+    public static StaticClass emit(StaticCodecs.Plan plan) {
+        byte[] bytes;
+        List<String> leftToStock = new ArrayList<>();
+        if (plan.emitted() instanceof ReaderCodegen.Plan planned) {
+            Emitted<ReaderCodegen.Plan> emitted = emit(planned);
+            if (emitted == null) {
+                return null;
+            }
+            bytes = emitted.bytes();
+            for (int i = 0; i < planned.props().size(); i++) {
+                ReaderCodegen.GenProp p = planned.props().get(i);
+                if (p.kind() != emitted.plan().props().get(i).kind()) {
+                    leftToStock.add(p.name());
+                }
+            }
+        } else {
+            WriterCodegen.Plan planned = (WriterCodegen.Plan) plan.emitted();
+            Emitted<WriterCodegen.Plan> emitted = emit(planned);
+            if (emitted == null) {
+                return null;
+            }
+            bytes = emitted.bytes();
+            for (int i = 0; i < planned.props().size(); i++) {
+                WriterCodegen.GenWProp p = planned.props().get(i);
+                if (p.kind() != emitted.plan().props().get(i).kind()) {
+                    leftToStock.add(p.stock().getName());
+                }
+            }
+        }
+        CodegenDump.dump(plan.className(), bytes);
+        return new StaticClass(bytes, leftToStock);
     }
 
     private static byte[] invoke(MethodHandle emitter, Object... args) {

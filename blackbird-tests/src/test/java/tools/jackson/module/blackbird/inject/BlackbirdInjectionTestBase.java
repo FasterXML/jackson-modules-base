@@ -5,10 +5,10 @@ import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.internal.GeneratedBuilderBase;
 import tools.jackson.module.blackbird.internal.GeneratedReaderBase;
 import tools.jackson.module.blackbird.internal.GeneratedWriterBase;
+import tools.jackson.module.blackbird.testutil.StaticCodecsTestMode;
 
 // Test utilities for verifying that Blackbird's codec generation engaged for a
 // given POJO loaded from the unnamed module (classpath). The checks look at
@@ -23,7 +23,9 @@ abstract class BlackbirdInjectionTestBase
         // this for every test class. Outside Maven (an IDE) this takes
         // effect only if it runs before Blackbird's codegen classes first
         // load, which read the property once.
-        System.setProperty("tools.jackson.module.blackbird.failOnCodegenError", "true");
+        if (System.getProperty("tools.jackson.module.blackbird.failOnCodegenError") == null) {
+            System.setProperty("tools.jackson.module.blackbird.failOnCodegenError", "true");
+        }
     }
 
     protected static Harness newHarness() {
@@ -32,7 +34,7 @@ abstract class BlackbirdInjectionTestBase
 
     protected static final class Harness {
         final JsonMapper mapper = JsonMapper.builder()
-                .addModule(new BlackbirdModule())
+                .addModule(StaticCodecsTestMode.module())
                 .build();
 
         ValueDeserializer<?> deserFor(Class<?> cls) {
