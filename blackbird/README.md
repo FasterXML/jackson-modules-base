@@ -156,8 +156,7 @@ threads or open connections.
 
 Blackbird writes the codecs only when the compiler compiles this class. If your
 build recompiles only the changed files, compile this class again when one of
-its types changes, or run the generator as a build step. A bean that changed
-does not use its earlier codec.
+its types changes, or run the generator as a build step.
 
 A codec that cannot be generated gives a compiler warning. With
 `@PrebakeCodecs(value = ..., strict = true)`, the compilation fails.
@@ -364,7 +363,8 @@ writes it with its own as-array code. HotSpot does not compile methods over
 8000 bytes of bytecode. If a generated method would be close to that size, the
 codec leaves the properties with a direct deserializer or serializer call to
 the stock property. If the method is still too large, the bean keeps the stock
-code.
+code: Blackbird logs a warning, the build gives a compiler warning, and strict
+mode fails.
 
 ## What is not?
 

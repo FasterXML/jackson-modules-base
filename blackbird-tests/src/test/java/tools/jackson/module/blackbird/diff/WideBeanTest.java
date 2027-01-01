@@ -11,10 +11,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.module.blackbird.BlackbirdModule;
+import tools.jackson.module.blackbird.PrebakedCodecGenerator;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,6 +30,7 @@ import tools.jackson.databind.ValueSerializer;
 import tools.jackson.module.blackbird.codegen.ClassFileEmitters;
 import tools.jackson.module.blackbird.internal.GeneratedReaderBase;
 import tools.jackson.module.blackbird.internal.GeneratedWriterBase;
+import tools.jackson.module.blackbird.testutil.StaticCodecsTestMode;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -46,11 +53,15 @@ public class WideBeanTest extends DifferentialTestBase
     // A public class with n public String fields f0..f(n-1), defined next to
     // this test (databind reads and writes public fields).
     private static Class<?> wideBean(int n) throws IllegalAccessException {
+        return wideBean(n, ConstantDescs.CD_String);
+    }
+
+    private static Class<?> wideBean(int n, ClassDesc type) throws IllegalAccessException {
         String name = WideBeanTest.class.getPackageName() + ".Wide" + n + "_" + (beans++);
         byte[] bytes = ClassFile.of().build(ClassDesc.of(name), clb -> {
             clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_SUPER);
             for (int i = 0; i < n; i++) {
-                clb.withField("f" + i, ConstantDescs.CD_String, ClassFile.ACC_PUBLIC);
+                clb.withField("f" + i, type, ClassFile.ACC_PUBLIC);
             }
             clb.withMethod(ConstantDescs.INIT_NAME, ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC,
                     mb -> mb.withCode(cob -> cob.aload(0)
@@ -132,11 +143,55 @@ public class WideBeanTest extends DifferentialTestBase
         assertTrue(largestWriter > 0);
     }
 
+    // A prebaked codec has the same size limit as a run-time one in practice.
+    @Test
+    public void prebakedCodecsAreAsWide() throws Exception {
+        ObjectMapper mapper = mappers().blackbird();
+        List<String> differences = new ArrayList<>();
+        for (ClassDesc type : List.of(ConstantDescs.CD_int, ConstantDescs.CD_String,
+                ConstantDescs.CD_Integer, ConstantDescs.CD_List)) {
+            for (int n = 50; n <= 450; n += 50) {
+                Class<?> bean = wideBean(n, type);
+                Set<String> names = PrebakedCodecGenerator.generate(
+                        JsonMapper.builder().build(), List.of(bean)).classNames();
+                boolean writer = rootWriter(mapper, bean) instanceof GeneratedWriterBase;
+                boolean reader = rootReader(mapper, bean) instanceof GeneratedReaderBase;
+                if (writer != names.stream().anyMatch(s -> s.contains("BBWriter_"))) {
+                    differences.add(n + " " + type.displayName() + " writer: run time " + writer);
+                }
+                if (reader != names.stream().anyMatch(s -> s.contains("BBReader_"))) {
+                    differences.add(n + " " + type.displayName() + " reader: run time " + reader);
+                }
+            }
+        }
+        assertEquals(List.of(), differences);
+    }
+
     @Test
     public void wideBeanKeepsStockReader() throws Exception {
         Class<?> type = wideBean(260);
         Mappers m = mappers();
-        assertSameRead(m, document(260), type);
+        List<LogRecord> logged = new ArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) { logged.add(record); }
+
+            @Override
+            public void flush() { }
+
+            @Override
+            public void close() { }
+        };
+        Logger logger = Logger.getLogger("tools.jackson.module.blackbird");
+        logger.addHandler(handler);
+        try {
+            assertSameRead(m, document(260), type);
+        } finally {
+            logger.removeHandler(handler);
+        }
+        // With prebaked codecs, the generator reports it instead.
+        assertTrue(StaticCodecsTestMode.enabled() || logged.stream().anyMatch(l -> l.getLevel() == Level.WARNING
+                && l.getMessage().contains("DESERIALIZER of " + type.getName())));
         assertStockReader(m.blackbird(), type);
         Class<?> narrow = wideBean(20);
         assertSameRead(m, document(20), narrow);

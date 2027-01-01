@@ -17,7 +17,9 @@ import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import tools.jackson.core.JsonParser;
@@ -170,7 +172,13 @@ final class BeanReaderGenerator
     // and the member-access sites ask which linkage they emit.
     static final ScopedValue<StaticTarget> STATIC_TARGET = ScopedValue.newInstance();
 
-    record StaticTarget(ClassDesc thisClass, StaticLinkage.Form form) {}
+    // casts: the cast methods that the class needs, by the type they cast to.
+    record StaticTarget(ClassDesc thisClass, StaticLinkage.Form form,
+            Map<ClassDesc, String> casts) {
+        StaticTarget(ClassDesc thisClass, StaticLinkage.Form form) {
+            this(thisClass, form, new LinkedHashMap<>());
+        }
+    }
 
     private static final ClassDesc CD_SERIALIZABLE_STRING = Descs.of(SerializableString.class);
     private static final ClassDesc CD_SERIALIZED_STRING = Descs.of(SerializedString.class);
@@ -247,16 +255,25 @@ final class BeanReaderGenerator
 
     // The cast an erased handle's asType does, with its message ("Cannot cast
     // X to Y", from Class.cast, as stock and HIDDEN report; a bare checkcast
-    // has the JVM's). The checkcast after it only types the value.
+    // has the JVM's). In a method of its own (see emitCasts): each property
+    // has one, and its bytes count towards the size limit of a wide bean.
     static void castAsHandle(CodeBuilder cob, ClassDesc type) {
-        cob.loadConstant(type);
-        cob.swap();
-        classCast(cob, type);
+        StaticTarget target = staticTarget();
+        String name = target.casts().computeIfAbsent(type,
+                t -> "cast$" + target.casts().size());
+        cob.invokestatic(target.thisClass(), name, MethodTypeDesc.of(type, CD_OBJECT));
     }
 
-    private static void classCast(CodeBuilder cob, ClassDesc type) {
-        cob.invokevirtual(ConstantDescs.CD_Class, "cast", MethodTypeDesc.of(CD_OBJECT, CD_OBJECT));
-        cob.checkcast(type);
+    // The methods that castAsHandle calls, after all code that calls it.
+    static void emitCasts(java.lang.classfile.ClassBuilder clb, StaticTarget target) {
+        target.casts().forEach((type, name) -> clb.withMethodBody(name,
+                MethodTypeDesc.of(type, CD_OBJECT),
+                ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, cob -> cob
+                        .loadConstant(type).aload(0)
+                        .invokevirtual(ConstantDescs.CD_Class, "cast",
+                                MethodTypeDesc.of(CD_OBJECT, CD_OBJECT))
+                        .checkcast(type) // only types the value
+                        .areturn()));
     }
 
     // A null receiver fails as in the handle: an NPE without a helpful message.
@@ -302,9 +319,13 @@ final class BeanReaderGenerator
 
     // The generated class, or null when one of its methods is too large for
     // the JIT (see ClassFileEmitters.MAX_METHOD_BYTES); measured on the
-    // emitted bytes rather than estimated.
+    // emitted bytes rather than estimated. Initializers run once per codec,
+    // so they need no JIT.
     static byte[] withinSizeLimit(byte[] bytes) {
         for (MethodModel method : ClassFile.of().parse(bytes).methods()) {
+            if (method.methodName().stringValue().startsWith("<")) {
+                continue;
+            }
             Optional<CodeAttribute> code = method.findAttribute(Attributes.code());
             if (code.isPresent()
                     && code.get().codeLength() > ClassFileEmitters.MAX_METHOD_BYTES) {
@@ -351,6 +372,9 @@ final class BeanReaderGenerator
                         emitAbsentValueMethod(clb, base, i, prop.type(), plan.stockName()[i]);
                     }
                 }
+            }
+            if (target != null) {
+                emitCasts(clb, target);
             }
         });
     }
@@ -1218,10 +1242,8 @@ final class BeanReaderGenerator
                 if (t.isPrimitive() || param.equals(CD_OBJECT)) {
                     loadLocal(cob, t, componentSlot[i]);
                 } else {
-                    // castAsHandle without its swap: a byte per component
-                    // counts towards the size limit of a wide record.
-                    cob.loadConstant(param).aload(componentSlot[i]);
-                    classCast(cob, param);
+                    cob.aload(componentSlot[i]);
+                    castAsHandle(cob, param);
                 }
             }
             if (isNew) {

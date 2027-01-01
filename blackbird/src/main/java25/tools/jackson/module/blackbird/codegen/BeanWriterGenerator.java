@@ -165,6 +165,9 @@ final class BeanWriterGenerator
             if (views == ViewStrategy.MASK) {
                 emitComputeViewMask(clb, props, stockName, includeByDefault);
             }
+            if (target != null) {
+                BeanReaderGenerator.emitCasts(clb, target);
+            }
         });
     }
 

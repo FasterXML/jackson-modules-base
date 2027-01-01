@@ -174,7 +174,9 @@ public interface StaticCodecs
 
         // Generation returns null only for a codec too large to JIT-compile.
         private <T> T checkSize(T codec, Class<?> beanClass, Direction direction) {
-            if (codec == null && strict()) {
+            if (codec == null && !strict()) {
+                CodegenFallbacks.overSizeLimit(beanClass, direction);
+            } else if (codec == null) {
                 throw new StrictModeException("The Blackbird " + direction + " codec for "
                         + beanClass.getName() + " is over the size limit, and strict mode does"
                         + " not permit the stock one. Use a smaller type, or a mapper without"
