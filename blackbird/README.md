@@ -93,6 +93,11 @@ write - private members, non-public classes, records, foreign classloaders -
 accelerates. A member databind cannot open falls back to the stock path,
 which fails (or succeeds) exactly as it would without Blackbird.
 
+A library that is divided between class loaders is not supported: a loader that
+has its own copy of some classes of the library, and takes others from its
+parent. Blackbird can ask the class loader of a bean for the classes that the
+bean's members name, and the loader then defines its copy.
+
 The `BlackbirdModule` constructors and overrides that supply a
 `MethodHandles.Lookup` (`findLookup()`, `findLookupSupplier()`) remain for
 compatibility, but Blackbird no longer uses the lookup: no acceleration
@@ -281,8 +286,8 @@ ordinary class and must obey the access rules of Java:
 - A bean with an inaccessible property-based creator and a builder with an
   inaccessible build method keep the stock deserializer.
 - A property that the bean inherits from a class of another class loader stays
-  stock, unless the member is public and has only primitive and JDK types. The
-  generator makes codecs for an application whose class loaders divide the
+  stock if its member is not public, or if the bean's loader finds another copy
+  of a class that the member names. The generator makes codecs for an application whose class loaders divide the
   classes as those of the generator do, and for an application that loads all
   its classes with one. With another division, the application can fail to find
   the codecs of the bean.

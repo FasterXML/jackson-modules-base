@@ -14,10 +14,6 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.module.blackbird.BlackbirdModule;
 import tools.jackson.module.blackbird.BlackbirdTestBase;
-import tools.jackson.module.blackbird.deser.isolated.Token;
-import tools.jackson.module.blackbird.deser.isolated.TokenBean;
-import tools.jackson.module.blackbird.deser.isolated.TokenBuilder;
-import tools.jackson.module.blackbird.deser.isolated.TokenBuilt;
 import tools.jackson.module.blackbird.deser.otherpackage.HiddenSetterBeanBase;
 import tools.jackson.module.blackbird.deser.otherpackage.ModeBeanBase;
 import tools.jackson.module.blackbird.deser.otherpackage.ModeBuilderBase;
@@ -43,8 +39,8 @@ import tools.jackson.module.blackbird.deser.shadowed.owner.OwnerBase;
 import static org.junit.jupiter.api.Assertions.*;
 
 // Setters that generated code could easily get wrong, though reflection calls them
-// fine: their types are inaccessible, shadowed by the bean's loader, or must not be
-// loaded. Generated readers must handle them as stock does, without loading anything.
+// fine: their types are inaccessible, or shadowed by the bean's loader. Generated
+// readers must handle them as stock does.
 // (From #366, which fixed these for the earlier LambdaMetafactory engine.)
 public class TestInaccessibleSetterTypes extends BlackbirdTestBase
 {
@@ -188,9 +184,10 @@ public class TestInaccessibleSetterTypes extends BlackbirdTestBase
         }
     }
 
-    // Nor may Blackbird load the declaring class (including for a `double` setter)
+    // Same when nothing asked the loader for its copy before (including for a `double`
+    // setter)
     @Test
-    public void testDeclaringClassIsNotLoaded() throws Exception
+    public void testShadowedDeclaringClassNotYetLoaded() throws Exception
     {
         for (boolean reads : READS) {
             ChildFirstLoader loader = new ChildFirstLoader(getClass().getClassLoader(),
@@ -199,32 +196,7 @@ public class TestInaccessibleSetterTypes extends BlackbirdTestBase
             Object result = MAPPER.readValue(a2q("{'value':7,'ratio':0.5}"), bean);
             assertEquals(7, bean.getMethod("value").invoke(result));
             assertEquals(0.5, bean.getMethod("ratio").invoke(result));
-            assertFalse(loader.defined.contains(OwnerBase.class.getName()), "reads=" + reads);
-        }
-    }
-
-    // Nor a parameter type from another loader: the copy it would define can't be
-    // undone, and the code relying on that loader then fails
-    @Test
-    public void testParameterTypeIsNotLoaded() throws Exception
-    {
-        for (ObjectMapper mapper : new ObjectMapper[] { newVanillaJSONMapper(), MAPPER }) {
-            for (boolean reads : READS) {
-                ChildFirstLoader loader = new ChildFirstLoader(getClass().getClassLoader(),
-                        Arrays.asList(Token.class, TokenBuilder.class, TokenBuilt.class));
-                Class<?> built = load(loader, TokenBuilt.class, reads);
-                Object result = mapper.readValue(a2q("{'token':'YES'}"), built);
-                // the builder's own call to the inherited setter still works
-                assertEquals(2, built.getField("calls").get(result));
-                assertFalse(loader.defined.contains(Token.class.getName()), "reads=" + reads);
-
-                loader = new ChildFirstLoader(getClass().getClassLoader(),
-                        Arrays.asList(Token.class, TokenBean.class));
-                Class<?> bean = load(loader, TokenBean.class, reads);
-                // the bean's constructor calls the inherited method, with no setter called at all
-                mapper.readValue("{}", bean);
-                assertFalse(loader.defined.contains(Token.class.getName()), "reads=" + reads);
-            }
+            assertGeneratedReader(MAPPER, bean);
         }
     }
 
@@ -330,7 +302,7 @@ public class TestInaccessibleSetterTypes extends BlackbirdTestBase
     }
 
     @Test
-    public void testReturnTypeIsNotLoadedOnBuilder() throws Exception
+    public void testShadowedReturnTypeNotYetLoadedOnBuilder() throws Exception
     {
         for (boolean reads : READS) {
             ChildFirstLoader loader = new ChildFirstLoader(getClass().getClassLoader(),
@@ -341,7 +313,7 @@ public class TestInaccessibleSetterTypes extends BlackbirdTestBase
             Object result = MAPPER.readValue(a2q("{'level':'HIGH'}"), built);
             assertEquals("HIGH", built.getField("level").get(result));
             assertEquals(1, ChainBuilderBase.setterCalls);
-            assertFalse(loader.defined.contains(Chain.class.getName()), "reads=" + reads);
+            assertGeneratedReader(MAPPER, built);
         }
     }
 

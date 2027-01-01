@@ -222,7 +222,7 @@ public final class WriterCodegen
             if (p.link() != null) {
                 handleName[i] = "get" + i;
                 links.put(handleName[i], p.link());
-                StaticCodecs.addLinked(linked, p.link());
+                StaticCodecs.addLinked(linked, p.link().member());
                 arms.append(':').append(p.link().key());
             }
             if (views == ViewStrategy.MASK) {

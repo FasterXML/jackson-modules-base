@@ -16,6 +16,7 @@ import java.sql.DriverPropertyInfo;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -149,12 +150,15 @@ public class PrebakedLookupsTest
         public int y;
     }
 
-    // Databind uses the field of Base, which the JVM does not find from here.
-    public static class HidingBase extends Base {
-        static int x;
+    public static class LeafBase {
+        private Leaf leaf;
+
+        public Leaf getLeaf() { return leaf; }
+        public void setLeaf(Leaf leaf) { this.leaf = leaf; }
     }
 
-    public static class HidingBean extends HidingBase {
+    // Inherits a property whose type is of the other loader too.
+    public static class LeafBean extends LeafBase {
         public int y;
     }
 
@@ -466,6 +470,8 @@ public class PrebakedLookupsTest
                     PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
                 PrebakedCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(),
                         List.of(Prebake.in(build, type)));
+                // The same codecs serve an application with one loader.
+                assertEquals(2, r.classNames().size(), r.classNames().toString());
                 assertEquals(List.of(), r.unaccelerated());
             }
             try (ChildFirstLoader beans = new ChildFirstLoader("beans",
@@ -480,9 +486,9 @@ public class PrebakedLookupsTest
     }
 
     // The bean's loader has another copy of the class that declares the property,
-    // which the codec does not ask for.
+    // which stays stock.
     @Test
-    public void copyOfTheDeclaringClassIsNotUsed() throws Exception {
+    public void copyOfTheDeclaringClass() throws Exception {
         copy(FarBean.class);
         copy(Base.class);
         try (ChildFirstLoader beans = new ChildFirstLoader("beans",
@@ -490,24 +496,28 @@ public class PrebakedLookupsTest
             Class<?> bean = Prebake.in(beans, FarBean.class);
             PrebakedCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(),
                     List.of(bean));
-            assertTrue(r.unaccelerated().stream().allMatch(u -> u.propertyName() == null),
-                    r.unaccelerated().toString());
+            assertEquals(List.of("x", "x"), r.unaccelerated().stream()
+                    .map(PrebakedCodecGenerator.Unaccelerated::propertyName)
+                    .filter(Objects::nonNull).toList(), r.unaccelerated().toString());
             assertEquals(USED, use(bean, BEAN));
         }
     }
 
-    // A field that the class between hides from the codec stays stock.
     @Test
-    public void hiddenFieldOfAnotherLoader() throws Exception {
-        copy(HidingBean.class);
+    public void propertyTypeOfAnotherLoader() throws Exception {
+        copy(LeafBean.class);
         try (ChildFirstLoader beans = new ChildFirstLoader("beans",
                 PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
-            Class<?> bean = Prebake.in(beans, HidingBean.class);
+            Class<?> bean = Prebake.in(beans, LeafBean.class);
             PrebakedCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(),
                     List.of(bean));
-            assertEquals(List.of("x", "x"), r.unaccelerated().stream()
-                    .map(PrebakedCodecGenerator.Unaccelerated::propertyName).toList());
-            assertEquals(USED, use(bean, BEAN));
+            assertEquals(List.of(), r.unaccelerated());
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            ObjectMapper mapper = JsonMapper.builder().addModule(module).build();
+            String json = "{\"leaf\":{\"v\":3},\"y\":5}";
+            assertEquals(json, mapper.writeValueAsString(mapper.readValue(json, bean)));
+            assertEquals(List.of(true, true), module.prebakedCodecs().lookups().stream()
+                    .filter(l -> l.beanClassName().equals(bean.getName())).map(Lookup::found).toList());
         }
     }
 
