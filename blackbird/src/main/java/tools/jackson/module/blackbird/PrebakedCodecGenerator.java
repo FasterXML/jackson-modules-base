@@ -216,6 +216,7 @@ public final class PrebakedCodecGenerator
                 } catch (Throwable e) {
                     definer.drop(side, type, recoverable(e));
                 }
+                definer.reportStackOverflow(side, type);
             }
         }
     }
@@ -442,6 +443,9 @@ public final class PrebakedCodecGenerator
         final Map<String, byte[]> _files = new TreeMap<>();
         // The given type that resolves now.
         private Type _root;
+
+        private volatile boolean _stackOverflowed;
+
         private final List<Unaccelerated> _unaccelerated = new ArrayList<>();
         private final Set<List<Object>> _reported = new HashSet<>();
         private final Set<List<Object>> _failed = new HashSet<>();
@@ -543,6 +547,21 @@ public final class PrebakedCodecGenerator
                     return false;
                 }
                 throw e;
+            }
+        }
+
+        @Override
+        public void stackOverflowed() {
+            _stackOverflowed = true;
+        }
+
+        // Which bean has no codec is not known: recording it there needs stack.
+        synchronized void reportStackOverflow(Direction side, Type type) {
+            boolean overflowed = _stackOverflowed;
+            _stackOverflowed = false;
+            if (overflowed && !_failed.contains(key(side, type))) {
+                drop(side, type, "the stack overflowed in the generation of a codec"
+                        + " for it or for a type in it: use a larger thread stack");
             }
         }
 

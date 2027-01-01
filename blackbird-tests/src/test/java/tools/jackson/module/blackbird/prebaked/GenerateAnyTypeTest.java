@@ -37,6 +37,7 @@ import tools.jackson.databind.type.TypeFactory;
 import tools.jackson.databind.type.TypeModifier;
 import tools.jackson.module.blackbird.testutil.Prebake;
 import tools.jackson.module.blackbird.PrebakedCodecGenerator;
+import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -469,6 +470,43 @@ public class GenerateAnyTypeTest
         String grow = skipped.get(GenerateModels.Grow.class);
         assertTrue(grow.startsWith("no DESERIALIZER codec for " + GenerateModels.Grow.class.getName()
                 + ": failed: ") && !grow.contains("; "), grow);
+    }
+
+    public static class Leaf {
+        public int v;
+    }
+
+    public static class Chain<T> {
+        public T next;
+    }
+
+    // At each depth up to some past the one where the stack runs out, the bean
+    // at the end has its reader, or the generator reports a failure.
+    @Test
+    public void stackOverflowIsReported() throws Exception {
+        List<String> lost = new ArrayList<>();
+        int[] failures = new int[1];
+        Thread thread = new Thread(null, () -> {
+            ObjectMapper mapper = JsonMapper.builder().build();
+            JavaType type = mapper.constructType(Leaf.class);
+            for (int depth = 0; depth < 3000 && failures[0] < 20; depth++) {
+                PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(mapper,
+                        List.of(type));
+                boolean failed = r.unaccelerated().stream().anyMatch(u -> u.isFailure()
+                        && u.direction() == Direction.DESERIALIZER);
+                if (failed) {
+                    failures[0]++;
+                } else if (r.classNames().stream().noneMatch(n -> n.contains("BBReader_")
+                        && n.contains("Leaf"))) {
+                    lost.add("depth " + depth);
+                }
+                type = mapper.getTypeFactory().constructParametricType(Chain.class, type);
+            }
+        }, "small stack", 256 * 1024);
+        thread.start();
+        thread.join();
+        assertEquals(List.of(), lost);
+        assertTrue(failures[0] > 0);
     }
 
     public static class Box<T> {

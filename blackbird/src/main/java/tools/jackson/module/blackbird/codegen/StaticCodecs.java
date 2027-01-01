@@ -62,6 +62,9 @@ public interface StaticCodecs
     /** Told of a failure that left the bean stock. */
     default void failed(Class<?> beanClass, Direction direction, Throwable failure) { }
 
+    /** Told that the stack overflowed: an implementation must need almost no stack. */
+    default void stackOverflowed() { }
+
     /** Told of a bean that gets no codec. */
     default void gated(Class<?> beanClass, Direction direction, String reason) { }
 

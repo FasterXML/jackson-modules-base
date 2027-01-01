@@ -78,6 +78,7 @@ final class BBWriterFactory
             // stock path, which needs no generation, can still complete the
             // call. Nothing more (not even logging) runs on the nearly
             // exhausted stack.
+            staticCodecs.stackOverflowed();
             if (strict) {
                 throw e;
             }

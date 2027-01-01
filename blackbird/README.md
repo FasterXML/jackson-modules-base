@@ -270,9 +270,8 @@ than one class loader, an entry can apply only to an application with the same
 loaders. A reason that names an application with one class loader applies only
 to that application.
 
-The list does not contain a type that the generator did not meet, or a stack
-overflow in the generation of a deeply nested type. To find a type that is
-missing from the build, test the application with
+The list does not contain a type that the generator did not meet. To find such
+a type, test the application with
 `BlackbirdModule.withPrebakedCodecs().strict()`.
 
 A prebaked codec supports what a run-time codec supports, except that it is an
@@ -287,10 +286,10 @@ ordinary class and must obey the access rules of Java:
   inaccessible build method keep the stock deserializer.
 - A property that the bean inherits from a class of another class loader stays
   stock if its member is not public, or if the bean's loader finds another copy
-  of a class that the member names. The generator makes codecs for an application whose class loaders divide the
-  classes as those of the generator do, and for an application that loads all
-  its classes with one. With another division, the application can fail to find
-  the codecs of the bean.
+  of a class that the member names. The generator makes codecs for an
+  application whose class loaders divide the classes as those of the generator
+  do, and for an application that loads all its classes with one. With another
+  division, the application can fail to find the codecs of the bean.
 - An OSGi bundle cannot load a codec, because Blackbird does not export the
   package of its base class.
 - A hidden class gets no codec.
