@@ -14,6 +14,7 @@ import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiConsumer;
 
 import javax.annotation.processing.AbstractProcessor;
@@ -46,8 +47,14 @@ public final class PrebakeProcessor extends AbstractProcessor
     // Those whose class file this compilation wrote.
     private final List<String> _compiled = new ArrayList<>();
 
-    // The classes that javac analyzed and did not write: those with an error.
+    // The classes that javac analyzed and did not write: those with an error,
+    // and with -implicit:none those that it found on the source path.
     private final Set<String> _unwritten = new HashSet<>();
+
+    // The classes that javac was told to compile.
+    private final Set<String> _roots = new HashSet<>();
+
+    private boolean _strict;
 
     @Override
     public Set<String> getSupportedAnnotationTypes() {
@@ -61,6 +68,11 @@ public final class PrebakeProcessor extends AbstractProcessor
 
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+        for (Element root : round.getRootElements()) {
+            if (root instanceof TypeElement type) {
+                _roots.add(processingEnv.getElementUtils().getBinaryName(type).toString());
+            }
+        }
         for (TypeElement annotation : annotations) {
             for (Element e : round.getElementsAnnotatedWith(annotation)) {
                 if (!processingEnv.getElementUtils().getModuleOf(e).isUnnamed()) {
@@ -74,10 +86,19 @@ public final class PrebakeProcessor extends AbstractProcessor
                 } else {
                     _requested.add(processingEnv.getElementUtils()
                             .getBinaryName((TypeElement) e).toString());
+                    _strict |= strict(e, annotation);
                 }
             }
         }
         return true;
+    }
+
+    private static boolean strict(Element e, TypeElement annotation) {
+        return e.getAnnotationMirrors().stream()
+                .filter(a -> a.getAnnotationType().asElement().equals(annotation))
+                .flatMap(a -> a.getElementValues().entrySet().stream())
+                .anyMatch(v -> v.getKey().getSimpleName().contentEquals("strict")
+                        && Boolean.TRUE.equals(v.getValue().getValue()));
     }
 
     private boolean listen() {
@@ -101,8 +122,15 @@ public final class PrebakeProcessor extends AbstractProcessor
                         }
                     } else if (event.getKind() == TaskEvent.Kind.COMPILATION
                             && !_requested.isEmpty() && _compiled.size() == _requested.size()
-                            && _unwritten.isEmpty()) {
-                        generate();
+                            && Collections.disjoint(_unwritten, _roots)) {
+                        if (_unwritten.isEmpty()) {
+                            generate();
+                        } else {
+                            report(_strict ? "ERROR" : "WARNING", "Blackbird generated no codecs,"
+                                    + " because javac did not write " + new TreeSet<>(_unwritten)
+                                    + ". Compile without -implicit:none, or run " + PACKAGE
+                                    + "PrebakedCodecGenerator after the compilation.");
+                        }
                     }
                 }
             });

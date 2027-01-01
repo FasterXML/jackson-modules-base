@@ -111,7 +111,8 @@ final class BeanWriterGenerator
         return BeanReaderGenerator.emitIn(plan.className(), plan.staticForm(),
                 () -> BeanReaderGenerator.withinSizeLimit(buildClass(plan.className(), plan.props(),
                 plan.stockName(), plan.nameName(), plan.childName(), plan.selfName(),
-                plan.handleName(), plan.views(), plan.includeByDefault(), plan.nativePolyWrites())));
+                plan.handleName(), plan.views(), plan.includeByDefault(), plan.nativePolyWrites(),
+                plan.layoutAccessor())));
     }
 
     // The local of a value arm's serializer, above the slots of both methods
@@ -134,7 +135,7 @@ final class BeanWriterGenerator
     private static byte[] buildClass(String className, List<GenWProp> props,
             String[] stockName, String[] nameName, String[] childName, String[] selfName,
             String[] handleName, ViewStrategy views, boolean includeByDefault,
-            boolean nativePolyWrites) {
+            boolean nativePolyWrites, String layoutAccessor) {
         ClassDesc thisClass = ClassDesc.of(className);
         BeanReaderGenerator.StaticTarget target = BeanReaderGenerator.staticTarget();
         return BeanReaderGenerator.CLASS_FILE.build(thisClass, clb -> {
@@ -148,7 +149,7 @@ final class BeanWriterGenerator
                                         .return_()));
             } else {
                 BeanReaderGenerator.emitStaticConstructor(clb, target, CD_WRITER_BASE, MTD_CTOR,
-                        "writerSource", "layout");
+                        "writerSource", layoutAccessor);
             }
             clb.withMethod("serialize", MTD_SERIALIZE, ClassFile.ACC_PUBLIC,
                     mb -> mb.with(BeanReaderGenerator.params("value", "g", "ctxt"))

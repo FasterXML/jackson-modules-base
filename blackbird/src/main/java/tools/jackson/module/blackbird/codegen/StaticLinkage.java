@@ -12,6 +12,7 @@ import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -174,15 +175,42 @@ public final class StaticLinkage
     /**
      * Whether the types of a member that {@code owner} declares or inherits
      * are the ones that {@code owner}'s class loader resolves: always so for
-     * a member declared in that loader, and for one of the platform. For a
-     * member inherited from a class of another loader, the answer could need
-     * a class load that the stock property never does, so it is false.
-     * With {@code oneLoader}, it is assumed.
+     * a member declared in that loader, and for one of the platform. Also for
+     * a member of a class of another loader that a class of that loader
+     * extends, if only platform types are in the member's signature: to
+     * define the subclass, the loader resolved that class. For another
+     * inherited member, the answer could need a class load that the stock
+     * property never does, so it is false. With {@code oneLoader}, it is
+     * assumed.
      */
     public static boolean sharesTypes(Link link, Class<?> owner, boolean oneLoader) {
         Class<?> declaring = link.member().getDeclaringClass();
         return oneLoader || declaring.getClassLoader() == owner.getClassLoader()
-                || ofPlatform(declaring);
+                || ofPlatform(declaring)
+                || (extendsDirectly(owner, declaring) && platformSignature(link.member()));
+    }
+
+    // Whether declaring is the first superclass of owner that is of another loader.
+    private static boolean extendsDirectly(Class<?> owner, Class<?> declaring) {
+        Class<?> c = owner;
+        while (c != null && c.getClassLoader() == owner.getClassLoader()) {
+            c = c.getSuperclass();
+        }
+        return c == declaring;
+    }
+
+    private static boolean platformSignature(Member member) {
+        List<Class<?>> types = new ArrayList<>();
+        StaticCodecs.addLinked(types, member);
+        for (Class<?> type : types.subList(1, types.size())) { // without the declaring class
+            while (type.isArray()) {
+                type = type.getComponentType();
+            }
+            if (!ofPlatform(type)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Whether no codec can be in the class's package, as a class of the JDK. */

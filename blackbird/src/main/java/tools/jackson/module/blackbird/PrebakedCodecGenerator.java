@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -22,11 +23,16 @@ import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
+import tools.jackson.databind.BeanDescription;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.JacksonModule;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.cfg.MapperBuilder;
+import tools.jackson.databind.cfg.MapperConfig;
 import tools.jackson.databind.ser.PropertyWriter;
+import tools.jackson.databind.ser.jackson.JsonValueSerializer;
 import tools.jackson.module.blackbird.PrebakedCodecs.Direction;
 import tools.jackson.module.blackbird.codegen.ClassFileEmitters;
 import tools.jackson.module.blackbird.codegen.StaticCodecs;
@@ -151,7 +157,7 @@ public final class PrebakedCodecGenerator
      * {@link Result#unaccelerated()} reports what it left out. The files do not
      * depend on the order of the types.
      *<p>
-     * A property inherited from a class of another class loader changes the
+     * A property inherited from a class of another class loader can change the
      * codec. The result has the codecs for an application whose class loaders
      * divide the types as here, and those for an application that loads all its
      * classes with one, if the loaders here agree on the classes that a codec
@@ -374,8 +380,13 @@ public final class PrebakedCodecGenerator
 
     private static void enqueuePropertyTypes(ObjectMapper copy, JavaType beanType,
             Set<JavaType> seen, Deque<JavaType> reached, Definer definer) {
-        Iterator<PropertyWriter> props =
-                copy._serializationContext().findValueSerializer(beanType).properties();
+        SerializationContext ctxt = copy._serializationContext();
+        ValueSerializer<?> serializer = ctxt.findValueSerializer(beanType);
+        if (serializer instanceof JsonValueSerializer) {
+            enqueue(ctxt.introspectBeanDescription(beanType).findJsonValueAccessor().getType(),
+                    seen, reached, definer);
+        }
+        Iterator<PropertyWriter> props = serializer.properties();
         while (props.hasNext()) {
             enqueue(props.next().getType(), seen, reached, definer);
         }
@@ -436,6 +447,8 @@ public final class PrebakedCodecGenerator
         private final Set<List<Object>> _failed = new HashSet<>();
         // The types that a walk did not enter for their depth, with the root of the first.
         private final Map<JavaType, Type> _tooDeep = new LinkedHashMap<>();
+        // Those whose plan can differ in the next JVM, with the reason.
+        private final Map<List<Object>, String> _unordered = new HashMap<>();
         private boolean _oneLoader;
 
         Definer(Module only) {
@@ -456,6 +469,18 @@ public final class PrebakedCodecGenerator
         }
 
         @Override
+        public synchronized void planning(MapperConfig<?> config, BeanDescription.Supplier bean,
+                Direction direction) {
+            List<String> unfixed = PropertyOrder.unfixed(config, bean.get(), direction);
+            if (!unfixed.isEmpty()) {
+                _unordered.put(key(direction, bean.getBeanClass()), "the order of its properties "
+                        + String.join(", ", unfixed) + " can change from one JVM to the next:"
+                        + " name them in @JsonPropertyOrder, or enable"
+                        + " MapperFeature.SORT_PROPERTIES_ALPHABETICALLY");
+            }
+        }
+
+        @Override
         public synchronized Object codec(Plan plan) throws ReflectiveOperationException {
             if (_defined.containsKey(plan.className())) {
                 return null;
@@ -466,10 +491,17 @@ public final class PrebakedCodecGenerator
                         + ": generate its codecs with a class of that module");
                 return null;
             }
+            String unordered = _unordered.get(key(plan.direction(), plan.beanClass()));
             ClassFileEmitters.StaticClass emitted;
             if (plan.beanClass().isHidden()) {
                 // Its name differs from one JVM to the next.
                 drop(plan.direction(), plan.beanClass(), "hidden class");
+            } else if (unordered != null) {
+                drop(plan.direction(), plan.beanClass(), unordered);
+            } else if (!_oneLoader && !seesBlackbird(plan)) {
+                // Not a failure: an application with one loader can use the codec.
+                gated(plan.beanClass(), plan.direction(),
+                        "its class loader does not see Blackbird");
             } else if ((emitted = ClassFileEmitters.emit(plan)) == null) {
                 drop(plan.direction(), plan.beanClass(), "a method over the size limit");
             } else if (!works(plan, emitted.bytes())) {
@@ -490,6 +522,16 @@ public final class PrebakedCodecGenerator
                 }
             }
             return null;
+        }
+
+        // CodecLoader finds Blackbird also for a loader that does not.
+        private static boolean seesBlackbird(Plan plan) {
+            try {
+                Class.forName(plan.base().getName(), false, plan.beanClass().getClassLoader());
+                return true;
+            } catch (ClassNotFoundException e) {
+                return false;
+            }
         }
 
         private boolean works(Plan plan, byte[] bytes) throws ReflectiveOperationException {

@@ -199,8 +199,9 @@ give all types of one directory to one call.
 #### Which types to give
 
 The generator makes codecs for the given types and for the declared property
-types that their serializers reach. Give it each other type that the
-application reads or writes, such as a subtype of a polymorphic property.
+and `@JsonValue` types that their serializers reach. Give it each other type
+that the application reads or writes, such as a subtype of a polymorphic
+property.
 
 #### Where to put the classes
 
@@ -226,6 +227,13 @@ version. If the application's mapper has another plan for the bean, for example
 because of a mix-in or another naming strategy, it does not find the codec.
 Generate the codecs again when you upgrade Jackson or change a bean or the
 mapper.
+
+The plan also contains the order of the properties, so that order must be the
+same in each JVM. It can change if the mapper does not sort the properties, as
+with `JsonMapper.builderWithJackson2Defaults()`, and two or more properties
+have only methods and no field. The generator makes no codec for such a bean
+and reports a failure. Name the properties in `@JsonPropertyOrder`, or enable
+`MapperFeature.SORT_PROPERTIES_ALPHABETICALLY`.
 
 The module decides what happens to a bean that Blackbird supports and that has
 no usable codec:
@@ -273,10 +281,12 @@ ordinary class and must obey the access rules of Java:
 - A bean with an inaccessible property-based creator and a builder with an
   inaccessible build method keep the stock deserializer.
 - A property that the bean inherits from a class of another class loader stays
-  stock. The generator makes codecs for an application whose class loaders
-  divide the classes as those of the generator do, and for an application that
-  loads all its classes with one. With another division, the application does
-  not find the codecs of the bean.
+  stock, unless a class of the bean's own loader extends that class directly
+  and the member has only primitive and JDK types. The generator makes codecs
+  for an application whose class loaders divide the classes as those of the
+  generator do, and for an application that loads all its classes with one.
+  With another division, the application can fail to find the codecs of the
+  bean.
 - An OSGi bundle cannot load a codec, because Blackbird does not export the
   package of its base class.
 - A hidden class gets no codec.

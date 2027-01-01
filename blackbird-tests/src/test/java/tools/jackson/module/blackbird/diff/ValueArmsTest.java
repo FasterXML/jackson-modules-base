@@ -295,11 +295,8 @@ public class ValueArmsTest extends LinkageTestBase
         String writer = writerLayout(m, WideValues.class);
         String reader = readerLayout(m, WideValues.class);
         readerLayout(m, WideValuesRecord.class);
-        // A STATIC codec reports its plan, which does not depend on the size.
-        if (!STATIC) {
-            assertArm(writer, "l0=STOCK");
-            assertArm(reader, "l0=STOCK");
-        }
+        assertArm(writer, "l0=STOCK");
+        assertArm(reader, "l0=STOCK");
         assertArm(writer, "first=INT");
         assertArm(reader, "first=INT");
     }

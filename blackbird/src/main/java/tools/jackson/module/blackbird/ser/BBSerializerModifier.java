@@ -47,7 +47,7 @@ public class BBSerializerModifier extends ValueSerializerModifier
         // acceleration modifier must not break a bean stock databind handles,
         // except in strict mode.
         try {
-            return doModify(beanDescRef, serializer);
+            return doModify(config, beanDescRef, serializer);
         } catch (RuntimeException | LinkageError e) {
             CodegenFallbacks.gateFailure(beanDescRef.getBeanClass(), e);
             _staticCodecs.failed(beanDescRef.getBeanClass(), Direction.SERIALIZER, e);
@@ -59,8 +59,8 @@ public class BBSerializerModifier extends ValueSerializerModifier
         }
     }
 
-    private ValueSerializer<?> doModify(BeanDescription.Supplier beanDescRef,
-            ValueSerializer<?> serializer)
+    private ValueSerializer<?> doModify(SerializationConfig config,
+            BeanDescription.Supplier beanDescRef, ValueSerializer<?> serializer)
     {
         if (serializer.getClass() != BeanSerializer.class
                 && serializer.getClass() != UnrolledBeanSerializer.class) {
@@ -82,6 +82,7 @@ public class BBSerializerModifier extends ValueSerializerModifier
                 && beanClass.getEnclosingClass() != null) {
             return skip(beanDescRef, serializer, "non-static inner class");
         }
+        _staticCodecs.planning(config, beanDescRef, Direction.SERIALIZER);
         return new BBWriterPlaceholder((BeanSerializerBase) serializer, _staticCodecs);
     }
 

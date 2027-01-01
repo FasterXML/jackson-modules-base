@@ -331,7 +331,7 @@ final class BeanReaderGenerator
             } else {
                 emitStaticConstructor(clb, target, base, ctor,
                         (plan.mode() == Mode.BUILDER) ? "builderSource" : "readerSource",
-                        "beanProperties", "layout");
+                        "beanProperties", plan.layoutAccessor());
             }
             clb.withMethod("deserialize", MTD_DESERIALIZE, ClassFile.ACC_PUBLIC,
                     mb -> mb.with(params("p", "ctxt")).withCode(cob -> {
@@ -695,6 +695,12 @@ final class BeanReaderGenerator
     // instance (see GeneratedBuilderBase._isBuilder) takes the stock call.
     private static void emitBuild(CodeBuilder cob, ClassDesc base, int ctxt, int builderSlot,
             int excSlot) {
+        StaticLinkage.Link build = (staticTarget() == null) ? null
+                : staticTarget().form().links().get("buildMethod");
+        if (staticTarget() != null && build == null) {
+            emitStockBuild(cob, base, ctxt, builderSlot);
+            return;
+        }
         Label start = cob.newLabel();
         Label end = cob.newLabel();
         Label handler = cob.newLabel();
@@ -710,7 +716,6 @@ final class BeanReaderGenerator
             cob.invokevirtual(ConstantDescs.CD_MethodHandle, "invokeExact", MTD_BUILD_INVOKE);
         } else {
             // The build method returns a reference (BBReaderFactory).
-            StaticLinkage.Link build = staticTarget().form().links().get("buildMethod");
             cob.aload(builderSlot);
             castReceiver(cob, build.owner());
             emitAccess(cob, build);
@@ -723,6 +728,11 @@ final class BeanReaderGenerator
         cob.invokevirtual(base, "_buildFailure", MTD_CREATION_FAILURE);
         cob.areturn();
         cob.labelBinding(notBuilder);
+        emitStockBuild(cob, base, ctxt, builderSlot);
+    }
+
+    private static void emitStockBuild(CodeBuilder cob, ClassDesc base, int ctxt,
+            int builderSlot) {
         cob.aload(0).aload(ctxt).aload(builderSlot);
         cob.invokevirtual(base, "_finishBuild", MTD_FINISH_BUILD);
         cob.areturn();

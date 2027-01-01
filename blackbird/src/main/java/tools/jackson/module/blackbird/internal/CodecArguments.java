@@ -9,7 +9,7 @@ import tools.jackson.databind.ser.bean.BeanSerializerBase;
  * The constructor argument of a STATIC codec: the stock (de)serializer it
  * copies, and by position the data a HIDDEN codec reads from its class data.
  * The generated constructors call the typed accessors below, beanProperties(),
- * layout() and data(int). Not API.
+ * layout() or layoutWithStockValues(), and data(int). Not API.
  */
 public record CodecArguments(Object source, BeanPropertyMap beanProperties, String layout,
         Object[] data)
@@ -24,6 +24,11 @@ public record CodecArguments(Object source, BeanPropertyMap beanProperties, Stri
 
     public BuilderBasedDeserializer builderSource() {
         return (BuilderBasedDeserializer) source;
+    }
+
+    /** The layout of a codec that leaves its VALUE arms to stock, for its size. */
+    public String layoutWithStockValues() {
+        return layout.replaceAll("=VALUE(?=,|$)", "=STOCK");
     }
 
     public Object data(int index) {

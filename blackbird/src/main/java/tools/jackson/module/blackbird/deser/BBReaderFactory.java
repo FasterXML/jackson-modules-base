@@ -252,6 +252,9 @@ final class BBReaderFactory
             if (buildLink == null || build.getReturnType().isPrimitive()) {
                 return gate(staticCodecs, builderClass, "build method access");
             }
+            if (!StaticLinkage.sharesTypes(buildLink, builderClass, staticCodecs.oneLoader())) {
+                buildLink = null; // the codec calls the stock finishBuild
+            }
             return generateWithStockMatcher(delegate, ctxt, builderClass, stock,
                     new Construction(Mode.BUILDER, null, delegate.getValueInstantiator(),
                             buildLink), declaresViews, builderClass, staticCodecs);

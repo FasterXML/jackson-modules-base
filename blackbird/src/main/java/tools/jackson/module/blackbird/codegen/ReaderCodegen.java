@@ -165,6 +165,12 @@ public final class ReaderCodegen
             return forms;
         }
 
+        // Of CodecArguments. Only a smaller form has a STOCK arm without a reason.
+        String layoutAccessor() {
+            return props.stream().anyMatch(p -> p.kind() == Kind.STOCK && p.reason() == null)
+                    ? "layoutWithStockValues" : "layout";
+        }
+
         private Plan withStockValues() {
             List<GenProp> arms = new ArrayList<>(props);
             String[] stores = handleName.clone();

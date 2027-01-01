@@ -10,8 +10,10 @@ import java.util.Collections;
 import java.util.List;
 
 import tools.jackson.core.sym.PropertyNameMatcher;
+import tools.jackson.databind.BeanDescription;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.cfg.MapperConfig;
 import tools.jackson.databind.deser.bean.BeanDeserializerBase;
 import tools.jackson.databind.deser.bean.BeanPropertyMap;
 import tools.jackson.databind.introspect.AnnotatedConstructor;
@@ -45,6 +47,10 @@ public interface StaticCodecs
 {
     /** The codec of the plan (an instance of its class), or null: the bean stays stock. */
     Object codec(Plan plan) throws ReflectiveOperationException;
+
+    /** Told of each bean before its codec is planned. */
+    default void planning(MapperConfig<?> config, BeanDescription.Supplier bean,
+            Direction direction) { }
 
     // What stays stock, and why.
 

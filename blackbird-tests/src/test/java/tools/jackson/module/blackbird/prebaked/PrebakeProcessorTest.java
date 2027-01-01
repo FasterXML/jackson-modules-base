@@ -48,6 +48,11 @@ public class PrebakeProcessorTest
 
     private static Compiled compile(Path dir, List<Path> more, String... sources)
             throws Exception {
+        return compile(dir, more, List.of(), sources);
+    }
+
+    private static Compiled compile(Path dir, List<Path> more, List<String> moreOptions,
+            String... sources) throws Exception {
         Path blackbird = Path.of(BlackbirdModule.class.getProtectionDomain().getCodeSource()
                 .getLocation().toURI());
         if (Files.isRegularFile(blackbird)) {
@@ -68,11 +73,14 @@ public class PrebakeProcessorTest
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         boolean success;
         try (StandardJavaFileManager fm = javac.getStandardFileManager(null, null, null)) {
-            success = javac.getTask(null, fm, diagnostics, List.of(
+            List<String> options = new ArrayList<>(List.of(
                     "-processorpath", blackbird.toString(),
                     modular ? "-p" : "-cp", System.getProperty("java.class.path")
                             + java.io.File.pathSeparator + dir.resolve("lib"),
-                    "-Xlint:processing", "-d", out.toString()), null, fm.getJavaFileObjectsFromPaths(files)).call();
+                    "-Xlint:processing", "-d", out.toString()));
+            options.addAll(moreOptions);
+            success = javac.getTask(null, fm, diagnostics, options, null,
+                    fm.getJavaFileObjectsFromPaths(files)).call();
         }
         Path app = out.resolve("app");
         List<String> codecs = List.of();
@@ -188,6 +196,37 @@ public class PrebakeProcessorTest
             assertEquals(1, c.diagnostics().size(), c.toString());
             assertEquals(List.of(), c.codecs());
         }
+    }
+
+    // javac finds the bean on the source path, and writes no class file for it.
+    @Test
+    public void beanThatJavacDoesNotWrite(@TempDir Path dir) throws Exception {
+        Path path = Files.createDirectories(dir.resolve("path/app"));
+        Files.writeString(path.resolve("Order.java"), ORDER);
+        List<String> options = List.of("-sourcepath", path.getParent().toString(), "-implicit:none");
+        Compiled lenient = compile(dir, List.of(), options,
+                mapper("@PrebakeCodecs(Order.class)", "return new JsonMapper();"));
+        assertTrue(lenient.success(), lenient.toString());
+        assertTrue(lenient.has(Diagnostic.Kind.WARNING, "[app.Order]"), lenient.toString());
+        assertEquals(List.of(), lenient.codecs());
+        Compiled strict = compile(dir, List.of(), options, mapper(
+                "@PrebakeCodecs(value = Order.class, strict = true)", "return new JsonMapper();"));
+        assertFalse(strict.success(), strict.toString());
+        assertTrue(strict.has(Diagnostic.Kind.ERROR, "[app.Order]"), strict.toString());
+    }
+
+    @Test
+    public void propertiesWithoutAFixedOrderWarnOrFail(@TempDir Path dir) throws Exception {
+        String bean = "package app; public class Order { public int getA() { return 1; }"
+                + " public int getB() { return 2; } }";
+        String body = "return JsonMapper.builderWithJackson2Defaults().build();";
+        Compiled lenient = compile(dir, bean, mapper("@PrebakeCodecs(Order.class)", body));
+        assertTrue(lenient.success(), lenient.toString());
+        assertTrue(lenient.has(Diagnostic.Kind.WARNING, "@JsonPropertyOrder"), lenient.toString());
+        Compiled strict = compile(dir, bean,
+                mapper("@PrebakeCodecs(value = Order.class, strict = true)", body));
+        assertFalse(strict.success(), strict.toString());
+        assertTrue(strict.has(Diagnostic.Kind.ERROR, "@JsonPropertyOrder"), strict.toString());
     }
 
     @Test

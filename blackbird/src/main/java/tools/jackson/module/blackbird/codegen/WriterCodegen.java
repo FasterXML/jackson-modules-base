@@ -73,6 +73,12 @@ public final class WriterCodegen
             ViewStrategy views, boolean includeByDefault, boolean nativePolyWrites,
             StaticLinkage.Form staticForm)
     {
+        // Of CodecArguments. Only a smaller form has a STOCK arm without a reason.
+        String layoutAccessor() {
+            return props.stream().anyMatch(p -> p.kind() == WKind.STOCK && p.reason() == null)
+                    ? "layoutWithStockValues" : "layout";
+        }
+
         // As ReaderCodegen.Plan.forms()
         List<Plan> forms() {
             if (props.stream().noneMatch(p -> p.kind() == WKind.VALUE)) {

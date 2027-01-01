@@ -114,6 +114,7 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
                 return skip(beanDescRef, deserializer, "property merge");
             }
         }
+        _staticCodecs.planning(config, beanDescRef, Direction.DESERIALIZER);
         if (deserializer instanceof BuilderBasedDeserializer builder) {
             return new BBBuilderPlaceholder(builder, declaresViews, _staticCodecs);
         }

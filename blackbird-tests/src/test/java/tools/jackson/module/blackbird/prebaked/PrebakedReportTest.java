@@ -11,8 +11,11 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.annotation.JsonValue;
 
+import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonPOJOBuilder;
 import tools.jackson.databind.json.JsonMapper;
@@ -123,6 +126,92 @@ public class PrebakedReportTest
         assertEquals(1, failures.size(), failures.toString());
         assertEquals(Conflicting.class.getName(), failures.get(0).typeName());
         assertEquals(Direction.DESERIALIZER, failures.get(0).direction());
+    }
+
+    public static class Derived {
+        private int n = 1;
+        public int getN() { return n; }
+        public void setN(int n) { this.n = n; }
+        public int getTwice() { return 2 * n; }
+        public int getThrice() { return 3 * n; }
+    }
+
+    @JsonPropertyOrder({ "thrice", "twice" })
+    public static class DerivedOrdered extends Derived { }
+
+    @JsonPropertyOrder(alphabetic = true)
+    public static class DerivedSorted extends Derived { }
+
+    public static class DerivedIndexed {
+        @JsonProperty(index = 1)
+        public int getOne() { return 1; }
+        @JsonProperty(index = 2)
+        public int getTwo() { return 2; }
+    }
+
+    public static class OneDerived {
+        public int n = 1;
+        public int getTwice() { return 2 * n; }
+    }
+
+    public static class SettersOnly {
+        int sum;
+        public void setA(int a) { sum += a; }
+        public void setB(int b) { sum += b; }
+    }
+
+    public record Derives(int a, int b) { }
+
+    private static PrebakedCodecGenerator.Result generateUnsorted(Class<?> type) {
+        return PrebakedCodecGenerator.generate(JsonMapper.builder()
+                .disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY).build(), List.of(type));
+    }
+
+    // Properties with methods alone, whose order can change from one JVM to the next.
+    @Test
+    public void propertiesWithoutAFixedOrder() {
+        PrebakedCodecGenerator.Result r = generateUnsorted(Derived.class);
+        assertEquals(1, r.classNames().size(), r.classNames().toString()); // the reader
+        assertEquals(1, r.unaccelerated().size(), r.unaccelerated().toString());
+        Unaccelerated u = r.unaccelerated().get(0);
+        assertEquals(Direction.SERIALIZER, u.direction());
+        assertTrue(u.isFailure());
+        assertTrue(u.reason().contains("twice") && u.reason().contains("thrice")
+                && u.reason().contains("@JsonPropertyOrder"), u.reason());
+
+        assertTrue(generateUnsorted(SettersOnly.class).unaccelerated().stream().anyMatch(
+                f -> f.isFailure() && f.direction() == Direction.DESERIALIZER));
+        assertEquals(List.of(), report(Derived.class));
+    }
+
+    @Test
+    public void propertiesWithAFixedOrder() {
+        for (Class<?> type : List.of(DerivedOrdered.class, DerivedSorted.class,
+                DerivedIndexed.class, OneDerived.class, Derives.class, Mixed.class)) {
+            assertTrue(generateUnsorted(type).unaccelerated().stream()
+                    .noneMatch(Unaccelerated::isFailure), type.getName());
+        }
+    }
+
+    public static class Inner {
+        public int n = 1;
+    }
+
+    public static class Values {
+        @JsonValue
+        public List<Inner> all() { return List.of(new Inner()); }
+    }
+
+    public static class HasValues {
+        public Values values = new Values();
+    }
+
+    @Test
+    public void typeBehindJsonValueGetsAWriter() {
+        PrebakedCodecGenerator.Result r = PrebakedCodecGenerator.generate(
+                JsonMapper.builder().build(), List.of(HasValues.class));
+        assertTrue(r.classNames().stream().anyMatch(n -> n.contains("BBWriter_")
+                && r.codecOwners().get(n).equals(Inner.class.getName())), r.classNames().toString());
     }
 
     // Properties that lose their arms for the size of the class.

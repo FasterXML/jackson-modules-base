@@ -41,9 +41,12 @@ import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonPOJOBuilder;
 import tools.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.cfg.MapperConfig;
 import tools.jackson.databind.deser.ValueDeserializerModifier;
 import tools.jackson.databind.deser.bean.BeanDeserializerBase;
 import tools.jackson.databind.deser.jdk.StackTraceElementDeserializer;
+import tools.jackson.databind.introspect.AnnotatedClass;
+import tools.jackson.databind.introspect.JacksonAnnotationIntrospector;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.module.SimpleModule;
 import tools.jackson.databind.ser.std.ToStringSerializer;
@@ -133,6 +136,13 @@ public class PrebakedLookupsTest
             b.a = a;
             return b;
         }
+    }
+
+    public static class NearBase extends Base { }
+
+    // Inherits x from a class that its own loader does not ask for.
+    public static class FarBean extends NearBase {
+        public int y;
     }
 
     public static class KidGetterBase {
@@ -429,14 +439,17 @@ public class PrebakedLookupsTest
         }
     }
 
-    // A property inherited from a class of the parent loader: left to stock,
-    // in a codec that is used.
+    // A property inherited from a class of the parent loader.
     @Test
     public void superclassOfAnotherLoader() throws Exception {
         copy(Bean.class);
         try (ChildFirstLoader build = new ChildFirstLoader("build",
                 PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
-            Prebake.write(dir, JsonMapper.builder().build(), List.of(Prebake.in(build, Bean.class)));
+            // The same codecs serve an application with one loader.
+            PrebakedCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(),
+                    List.of(Prebake.in(build, Bean.class)));
+            assertEquals(2, r.classNames().size(), r.classNames().toString());
+            assertEquals(List.of(), r.unaccelerated());
         }
         try (ChildFirstLoader beans = new ChildFirstLoader("beans",
                 PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
@@ -449,7 +462,7 @@ public class PrebakedLookupsTest
     // packaged one can: other codecs, that link the inherited property.
     @Test
     public void superclassOfAnotherLoaderOnlyAtBuildTime() throws Exception {
-        for (Class<?> type : List.of(Bean.class, PackageBean.class)) {
+        for (Class<?> type : List.of(FarBean.class, PackageBean.class)) {
             copy(type);
             PrebakedCodecGenerator.Result r;
             try (ChildFirstLoader build = new ChildFirstLoader("build",
@@ -491,12 +504,12 @@ public class PrebakedLookupsTest
     // Generated with the superclass in the bean's own loader: another plan.
     @Test
     public void superclassOfAnotherLoaderOnlyAtRunTime() throws Exception {
-        bake(Bean.class);
-        copy(Bean.class);
+        bake(FarBean.class);
+        copy(FarBean.class);
         try (ChildFirstLoader beans = new ChildFirstLoader("beans",
                 PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
-            assertSame(Base.class, Prebake.in(beans, Bean.class).getSuperclass());
-            assertEquals(STOCK, use(Prebake.in(beans, Bean.class), BEAN));
+            assertSame(NearBase.class, Prebake.in(beans, FarBean.class).getSuperclass());
+            assertEquals(STOCK, use(Prebake.in(beans, FarBean.class), BEAN));
         }
     }
 
@@ -534,6 +547,76 @@ public class PrebakedLookupsTest
             List<Lookup> lookups = module.prebakedCodecs().lookups();
             assertEquals(4, lookups.size(), lookups.toString());
             assertTrue(lookups.stream().allMatch(Lookup::found), lookups.toString());
+        }
+    }
+
+    public static class BuildBase {
+        protected int a;
+
+        public Built build() {
+            Built b = new Built();
+            b.a = a;
+            return b;
+        }
+    }
+
+    @JsonPOJOBuilder(withPrefix = "with")
+    public static class InheritingBuilder extends BuildBase {
+        public InheritingBuilder withA(int a) {
+            this.a = a;
+            return this;
+        }
+    }
+
+    // At build time: the builder's loader has another copy of the type that the
+    // inherited build method returns. Its codec does not link that method.
+    @Test
+    public void buildMethodOfAnotherLoader() throws Exception {
+        copy(InheritingBuilder.class);
+        copy(Built.class);
+        try (ChildFirstLoader loader = new ChildFirstLoader("own-copy",
+                PrebakedLookupsTest.class.getClassLoader(), dir.toUri().toURL())) {
+            Class<?> builder = Prebake.in(loader, InheritingBuilder.class);
+            assertSame(BuildBase.class, builder.getSuperclass());
+            JsonMapper.Builder config = JsonMapper.builder().annotationIntrospector(new JacksonAnnotationIntrospector() {
+                @Override
+                public Class<?> findPOJOBuilder(MapperConfig<?> c, AnnotatedClass ac) {
+                    return (ac.getRawType() == Built.class) ? builder : super.findPOJOBuilder(c, ac);
+                }
+            });
+            PrebakedCodecGenerator.Result r = Prebake.write(dir, config.build(), List.of(Built.class));
+            assertTrue(r.codecOwners().containsValue(builder.getName()), r.codecOwners().toString());
+            PrebakedBlackbirdModule module = BlackbirdModule.withPrebakedCodecs();
+            assertEquals("Built(3)", config.addModule(module).build()
+                    .readValue("{\"a\":3}", Built.class).toString());
+            assertEquals(List.of(true), module.prebakedCodecs().lookups().stream()
+                    .map(Lookup::found).toList());
+        }
+    }
+
+    // The codecs are for an application with one loader, which the report says.
+    @Test
+    public void loaderThatDoesNotSeeBlackbird() throws Exception {
+        copy(Kid.class);
+        ClassLoader all = PrebakedLookupsTest.class.getClassLoader();
+        ClassLoader noBlackbird = new ClassLoader(all) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve)
+                    throws ClassNotFoundException {
+                if (name.startsWith("tools.jackson.module.blackbird.internal.")) {
+                    throw new ClassNotFoundException(name);
+                }
+                return super.loadClass(name, resolve);
+            }
+        };
+        try (ChildFirstLoader loader = new ChildFirstLoader("beans", noBlackbird,
+                dir.toUri().toURL())) {
+            PrebakedCodecGenerator.Result r = Prebake.write(dir, JsonMapper.builder().build(),
+                    List.of(Prebake.in(loader, Kid.class)));
+            assertEquals(2, r.classNames().size(), r.classNames().toString());
+            assertEquals(List.of("its class loader does not see Blackbird",
+                    "its class loader does not see Blackbird"), r.unaccelerated().stream()
+                            .map(PrebakedCodecGenerator.Unaccelerated::reason).toList());
         }
     }
 

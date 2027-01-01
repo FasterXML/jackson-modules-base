@@ -44,6 +44,9 @@ Active maintainers:
   `MapperBuilder.propertyNameLocale()`, ignored names obey case-insensitivity, and an
   absent-value provider that fails is not called again
 
+(blackbird) Codecs call the deserializer or serializer of each non-primitive property
+  directly
+
 3.3.1 (13-Dec-2026)
 
 #378: (blackbird) Record codegen gated off for generic record components
