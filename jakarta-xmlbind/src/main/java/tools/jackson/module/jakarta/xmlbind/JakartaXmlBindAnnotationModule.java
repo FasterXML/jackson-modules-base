@@ -100,7 +100,8 @@ public class JakartaXmlBindAnnotationModule
     {
         JakartaXmlBindAnnotationIntrospector intr = _introspector;
         if (intr == null) {
-            intr = new JakartaXmlBindAnnotationIntrospector();
+            intr = new JakartaXmlBindAnnotationIntrospector(
+                    JakartaXmlBindAnnotationIntrospector.DEFAULT_IGNORE_XMLIDREF, "XML".equals(context.getFormatName()));
             if (_nonNillableInclusion != null) {
                 intr.setNonNillableInclusion(_nonNillableInclusion);
             }
