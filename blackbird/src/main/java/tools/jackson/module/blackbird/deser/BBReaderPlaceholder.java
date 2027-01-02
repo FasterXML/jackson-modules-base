@@ -17,7 +17,8 @@ import tools.jackson.module.blackbird.codegen.CodegenDebug;
  * own checks see a {@code BeanDeserializer}, and it behaves as stock until
  * resolution. Resolving it resolves the stock state and generates the
  * codec, which needs the resolved properties and the context's
- * TokenStreamFactory.
+ * TokenStreamFactory. Unless wrapped, contextualization then hands out the
+ * codec, or a stock copy when none was generated.
  */
 final class BBReaderPlaceholder extends BeanDeserializer
 {

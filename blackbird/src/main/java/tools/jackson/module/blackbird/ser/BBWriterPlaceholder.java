@@ -15,7 +15,9 @@ import tools.jackson.module.blackbird.codegen.CodegenDebug;
  * Takes the place of a stock bean serializer from the modifier on: it is a
  * copy of that serializer (as a {@link BeanSerializer}), so databind's own
  * checks see a bean serializer, and it behaves as stock until resolution.
- * Resolving it resolves the stock state and generates the writer.
+ * Resolving it resolves the stock state and generates the writer. Unless
+ * wrapped, contextualization then hands out the writer, or the original
+ * serializer when none was generated.
  */
 final class BBWriterPlaceholder extends BeanSerializer
 {
@@ -32,8 +34,8 @@ final class BBWriterPlaceholder extends BeanSerializer
 
     private volatile ValueSerializer<Object> _codec;
 
-    // Set (to _original) once resolution generated no writer
-    private volatile BeanSerializerBase _stock;
+    // Set once resolution generated no writer
+    private volatile boolean _demoted;
 
     BBWriterPlaceholder(BeanSerializerBase src, boolean wrapped) {
         super(src);
@@ -48,9 +50,7 @@ final class BBWriterPlaceholder extends BeanSerializer
         ValueSerializer<Object> codec = BBWriterFactory.tryGenerate(this, _props, _filteredProps,
                 _typeId != null, _serializationShape == JsonFormat.Shape.ARRAY, ctxt);
         _codec = codec;
-        if (codec == null) {
-            _stock = _original;
-        }
+        _demoted = (codec == null);
     }
 
     @Override
@@ -63,28 +63,22 @@ final class BBWriterPlaceholder extends BeanSerializer
         if (codec != null) {
             return codec;
         }
-        BeanSerializerBase stock = _stock;
-        return (stock != null) ? stock : this;
+        return _demoted ? _original : this;
+    }
+
+    private ValueSerializer<Object> _writer() {
+        ValueSerializer<Object> codec = _codec;
+        return (codec != null) ? codec : _original;
     }
 
     @Override
     public void serialize(Object value, JsonGenerator g, SerializationContext ctxt) {
-        ValueSerializer<Object> codec = _codec;
-        if (codec != null) {
-            codec.serialize(value, g, ctxt);
-        } else {
-            _original.serialize(value, g, ctxt);
-        }
+        _writer().serialize(value, g, ctxt);
     }
 
     @Override
     public void serializeWithType(Object value, JsonGenerator g, SerializationContext ctxt,
             TypeSerializer typeSer) {
-        ValueSerializer<Object> codec = _codec;
-        if (codec != null) {
-            codec.serializeWithType(value, g, ctxt, typeSer);
-        } else {
-            super.serializeWithType(value, g, ctxt, typeSer);
-        }
+        _writer().serializeWithType(value, g, ctxt, typeSer);
     }
 }
