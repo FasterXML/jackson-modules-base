@@ -13,15 +13,12 @@ import tools.jackson.module.blackbird.codegen.CodegenDebug;
 
 /**
  * Takes the place of a stock {@link BeanDeserializer} (POJOs and records)
- * from the modifier on: it is a copy of that deserializer, so other
- * modifiers and databind's own checks see a {@code BeanDeserializer}, and
- * it behaves as stock until resolution. Resolving it resolves the stock
- * state and generates the codec, which needs the resolved properties and
- * the context's TokenStreamFactory. Contextualization then hands out the
- * codec, so steady-state call sites reference it with no extra hop. When
- * no codec is generated, contextualization hands out an exact-class copy of
- * the resolved stock state instead, so a demoted bean costs nothing over
- * stock.
+ * from the modifier on: it is a copy of that deserializer, so databind's
+ * own checks see a {@code BeanDeserializer}, and it behaves as stock until
+ * resolution. Resolving it resolves the stock state and generates the
+ * codec, which needs the resolved properties and the context's
+ * TokenStreamFactory. Unless wrapped, contextualization then hands out the
+ * codec, or a stock copy when none was generated.
  */
 final class BBReaderPlaceholder extends BeanDeserializer
 {
@@ -30,6 +27,11 @@ final class BBReaderPlaceholder extends BeanDeserializer
     // cannot distinguish a declared view from the empty view set that
     // disabled DEFAULT_VIEW_INCLUSION forces onto unannotated properties).
     private final boolean _declaresViews;
+
+    // In the wrapper of another modifier. This instance then stays there and
+    // calls the codec: another delegatee would make databind replace the
+    // resolved wrapper with a copy that it does not resolve.
+    private final boolean _wrapped;
 
     private volatile ValueDeserializer<Object> _codec;
 
@@ -40,9 +42,10 @@ final class BBReaderPlaceholder extends BeanDeserializer
     // contextualized state, made on first demoted contextualization
     private volatile BeanDeserializerBase _stock;
 
-    BBReaderPlaceholder(BeanDeserializer src, boolean declaresViews) {
+    BBReaderPlaceholder(BeanDeserializer src, boolean declaresViews, boolean wrapped) {
         super(src);
         _declaresViews = declaresViews;
+        _wrapped = wrapped;
     }
 
     @Override
@@ -60,18 +63,16 @@ final class BBReaderPlaceholder extends BeanDeserializer
         _demoted = (codec == null);
     }
 
-    // Contextualization is the stock one; when it leaves this deserializer
-    // as it is, the codec (or, when demoted, the stock copy) takes its place.
-    // It runs on this resolved instance, never on the copy: copies do not
-    // carry _propertiesContextualized, so contextualizing one would redo
-    // the property contextualization that resolution already did. The copy
-    // caches the name matcher when constructed, and contextualization
-    // initializes the matcher, so the copy is made after that (a racing
-    // duplicate copy is harmless).
+    // Contextualization runs on this resolved instance, never on the stock
+    // copy: copies do not carry _propertiesContextualized, so contextualizing
+    // one would redo the property contextualization that resolution already
+    // did. The copy caches the name matcher when constructed, and
+    // contextualization initializes the matcher, so the copy is made after
+    // that (a racing duplicate copy is harmless).
     @Override
     public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
         ValueDeserializer<?> contextual = super.createContextual(ctxt, property);
-        if (contextual != this) {
+        if (contextual != this || _wrapped) {
             return contextual;
         }
         ValueDeserializer<Object> codec = _codec;

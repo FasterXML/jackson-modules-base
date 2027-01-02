@@ -150,8 +150,10 @@ public class BlackbirdModule extends JacksonModule
                     + " (jackson-module-afterburner supports Java 17 and later).",
                     ClassFileEmitters.initFailure());
         }
-        context.addDeserializerModifier(new BBDeserializerModifier());
-        context.addSerializerModifier(new BBSerializerModifier());
+        // Appended, not added: modifiers that other modules add must see the
+        // stock (de)serializers whatever the registration order [modules-base#402]
+        context.appendDeserializerModifier(new BBDeserializerModifier());
+        context.appendSerializerModifier(new BBSerializerModifier());
     }
 
     private static String _unavailableReason() {

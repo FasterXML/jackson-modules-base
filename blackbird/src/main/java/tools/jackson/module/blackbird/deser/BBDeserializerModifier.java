@@ -8,6 +8,7 @@ import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.deser.ValueDeserializerModifier;
 import tools.jackson.databind.deser.bean.BeanDeserializer;
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer;
+import tools.jackson.databind.deser.std.DelegatingDeserializer;
 import tools.jackson.databind.introspect.AnnotatedMember;
 import tools.jackson.databind.introspect.BeanPropertyDefinition;
 import tools.jackson.module.blackbird.codegen.CodegenDebug;
@@ -39,7 +40,7 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
         // IncompatibleClassChangeError from getEnclosingClass), and an
         // acceleration modifier must never break a bean stock databind handles.
         try {
-            return doModify(config, beanDescRef, deserializer);
+            return doModify(config, beanDescRef, deserializer, false);
         } catch (RuntimeException | LinkageError e) {
             CodegenFallbacks.gateFailure(beanDescRef.getBeanClass(), e);
             return deserializer;
@@ -47,8 +48,14 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
     }
 
     private ValueDeserializer<?> doModify(DeserializationConfig config,
-            BeanDescription.Supplier beanDescRef, ValueDeserializer<?> deserializer)
+            BeanDescription.Supplier beanDescRef, ValueDeserializer<?> deserializer, boolean wrapped)
     {
+        // A wrapper from another modifier stays; its delegatee accelerates
+        if (deserializer instanceof DelegatingDeserializer) {
+            ValueDeserializer<?> delegatee = deserializer.getDelegatee();
+            ValueDeserializer<?> modified = doModify(config, beanDescRef, delegatee, true);
+            return (modified == delegatee) ? deserializer : deserializer.replaceDelegatee(modified);
+        }
         if (deserializer.getClass() != BeanDeserializer.class
                 && deserializer.getClass() != BuilderBasedDeserializer.class) {
             return skip(beanDescRef, deserializer, "not a stock bean deserializer");
@@ -94,9 +101,9 @@ public class BBDeserializerModifier extends ValueDeserializerModifier
             }
         }
         if (deserializer instanceof BuilderBasedDeserializer builder) {
-            return new BBBuilderPlaceholder(builder, declaresViews);
+            return new BBBuilderPlaceholder(builder, declaresViews, wrapped);
         }
-        return new BBReaderPlaceholder((BeanDeserializer) deserializer, declaresViews);
+        return new BBReaderPlaceholder((BeanDeserializer) deserializer, declaresViews, wrapped);
     }
 
     private static ValueDeserializer<?> skip(BeanDescription.Supplier beanDescRef,

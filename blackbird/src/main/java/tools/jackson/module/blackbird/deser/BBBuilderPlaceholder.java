@@ -13,12 +13,14 @@ import tools.jackson.module.blackbird.codegen.CodegenDebug;
 /**
  * The builder-based counterpart of {@link BBReaderPlaceholder}: a copy of
  * the stock {@link BuilderBasedDeserializer} that generates the builder
- * codec when resolved, and hands out an exact-class copy of the resolved
- * stock state when no codec is generated.
+ * codec when resolved.
  */
 final class BBBuilderPlaceholder extends BuilderBasedDeserializer
 {
     private final boolean _declaresViews;
+
+    // See BBReaderPlaceholder
+    private final boolean _wrapped;
 
     private volatile ValueDeserializer<Object> _codec;
 
@@ -29,9 +31,10 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
     // contextualized state, made on first demoted contextualization
     private volatile BeanDeserializerBase _stock;
 
-    BBBuilderPlaceholder(BuilderBasedDeserializer src, boolean declaresViews) {
+    BBBuilderPlaceholder(BuilderBasedDeserializer src, boolean declaresViews, boolean wrapped) {
         super(src);
         _declaresViews = declaresViews;
+        _wrapped = wrapped;
     }
 
     @Override
@@ -56,13 +59,11 @@ final class BBBuilderPlaceholder extends BuilderBasedDeserializer
         _demoted = (codec == null);
     }
 
-    // As in BBReaderPlaceholder: contextualize this resolved instance, then
-    // hand out the codec or the stock copy (made after contextualization)
-    // when that leaves it as it is.
+    // See BBReaderPlaceholder
     @Override
     public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
         ValueDeserializer<?> contextual = super.createContextual(ctxt, property);
-        if (contextual != this) {
+        if (contextual != this || _wrapped) {
             return contextual;
         }
         ValueDeserializer<Object> codec = _codec;

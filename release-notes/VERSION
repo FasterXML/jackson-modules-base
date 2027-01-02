@@ -24,6 +24,10 @@ Active maintainers:
 
 3.4.0 (not yet released)
 
+#402: (blackbird) Modifiers registered before `BlackbirdModule` get Blackbird's
+  placeholder, not the stock bean (de)serializer
+ (reported by @franz1981)
+ (fix by @stevenschlansker)
 #412: (blackbird) Record read that fails on an absent component asks an earlier
   absent-value provider twice
  (reported by @franz1981)
